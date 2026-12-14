@@ -37,7 +37,7 @@ function useTrack(meta, preset) {
 }
 
 function Badge({ a }) {
-  if (a.failing) return html`<span class="badge bad" title=${'scml-agents marks this agent as failing: ' + a.failing}>known issue</span>`;
+  if (a.failing) return html`<span class="badge bad" title=${'Known not to run with the installed packages: ' + a.failing}>known issue</span>`;
   if (a.winner) return html`<span class="badge win" title="Winner of SCML ${a.year} (${a.track})">winner</span>`;
   if (a.finalist) return html`<span class="badge fin" title="Finalist of SCML ${a.year} (${a.track})">finalist</span>`;
   return null;
@@ -56,6 +56,7 @@ export function AgentPicker({ track, year, chosen, setChosen, min = 1, single = 
   const [custom, setCustom] = useState('');
   const [q, setQ] = useState('');
   const [top, setTop] = useState(false);
+  const [opened, setOpened] = useState({});  // year -> open, once the user toggles a group
   const [poll, setPoll] = useState(0);
   const [{ data, error }, reload] = useApi(() => api('/api/agents', { params: { track, year } }), [track, year], poll);
   const loading = data?.scml_agents?.status === 'loading';
@@ -88,11 +89,13 @@ export function AgentPicker({ track, year, chosen, setChosen, min = 1, single = 
       ${sa.status === 'missing' && html`<div class="muted" style="font-size:13px">Install <span class="mono">scml-agents</span> to choose past ANAC strategies.</div>`}
       ${sa.status === 'error' && html`<div class="error">${sa.error} <button type="button" class="btn" onClick=${() => api('/api/agents', { params: { track, year, retry: true } }).then(reload)}>Retry</button></div>`}
       ${years.map((y) => {
-        const as = sas.filter((a) => a.year === y);
-        return html`<details class="pgroup" open=${!!needle || top || y === year || years.length <= 2}>
-          <summary><span class="label">scml-agents · ${y === 'contrib' ? 'contributed' : 'SCML ' + y}</span> <span class="muted" style="font-size:12px">${as.length} agent${as.length === 1 ? '' : 's'}</span></summary>
-          <div class="toggles" style="margin-top:8px">${as.map((a) => html`<${AgentChip} a=${a} label=${a.name} title=${`${a.path}\nteam ${a.team} · SCML ${a.year} ${a.track}`} on=${chosen.includes(a.path)} toggle=${() => pick(a.path)} onSelfPlay=${sp(a.path)} selfPlayLabel=${spLabel(a.path)} />`)}</div>
-        </details>`;
+        const as = sas.filter((a) => a.year === y).sort((a, b) => !!a.failing - !!b.failing);  // known issues last
+        const open = !!needle || top || (opened[y] ?? (y === year || years.length <= 2));
+        return html`<div class="pgroup">
+          <button type="button" class="pgroup-head" aria-expanded=${open} disabled=${!!needle || top} onClick=${() => setOpened({ ...opened, [y]: !open })}>
+            <span class="chev">${open ? '▾' : '▸'}</span><span class="label">scml-agents · ${y === 'contrib' ? 'contributed' : 'SCML ' + y}</span> <span class="muted" style="font-size:12px">${as.length} agent${as.length === 1 ? '' : 's'}</span></button>
+          ${open && html`<div class="toggles" style="margin-top:8px">${as.map((a) => html`<${AgentChip} a=${a} label=${a.name} title=${`${a.path}\nteam ${a.team} · SCML ${a.year} ${a.track}`} on=${chosen.includes(a.path)} toggle=${() => pick(a.path)} onSelfPlay=${sp(a.path)} selfPlayLabel=${spLabel(a.path)} />`)}</div>`}
+        </div>`;
       })}
       ${sa.status === 'ready' && !years.length && html`<div class="muted" style="font-size:13px">${needle || top ? 'No scml-agents strategy matches.' : 'scml-agents has no strategy for this track and world.'}</div>`}
     </div>

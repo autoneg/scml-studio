@@ -26,7 +26,23 @@ from typing import Any
 
 __all__ = ["AgentCatalog", "build", "compatible", "installed_version"]
 
-CACHE_SCHEMA = 2  # bump when the fields of an entry change, so older caches are rebuilt
+CACHE_SCHEMA = 3  # bump when the fields of an entry change (or the notes below), so older caches are rebuilt
+
+# Agents that raised when run for 3 steps in the oldest and newest world of their style, checked
+# with scml-agents 0.6.0, scml 0.9.0 and negmas 0.18.0 (every other listed agent ran cleanly).
+# They stay listed, marked "known issue", as do the agents scml-agents' FAILING_AGENTS names.
+_OLD_NEGMAS = "fails with the installed negmas"
+OBSERVED_FAILING: dict[str, str] = {
+    "scml_agents.scml2020.a_sengupta.Merchant": f"{_OLD_NEGMAS}: propose() got an unexpected keyword argument 'dest'",
+    "scml_agents.scml2020.past_frauds.MhiranoAgent": f"{_OLD_NEGMAS}: propose() got an unexpected keyword argument 'dest'",
+    "scml_agents.scml2020.team_may.MMM": f"{_OLD_NEGMAS}: respond_() got an unexpected keyword argument 'source'",
+    "scml_agents.scml2020.threadfield.GreedyFactoryManager2": f"{_OLD_NEGMAS}: unexpected keyword argument 'issue_names'",
+    "scml_agents.scml2020.team_10.UnicornAgent": f"{_OLD_NEGMAS}: Preferences are not for type BaseUtilityFunction",
+    "scml_agents.scml2020.monty_hall.MontyHall": "its uncertainty-model data file is missing from the scml-agents package",
+    "scml_agents.scml2020.team_29.BIUDODY": "raises an exception in its first steps",
+    "scml_agents.scml2021.standard.bossagent.CharliesAgent": "TypeError: 'float' object cannot be interpreted as an integer (2020 world)",
+    "scml_agents.scml2022.standard.bossagent.CharliesAgent": "TypeError: 'float' object cannot be interpreted as an integer (2020 world)",
+}
 
 
 def installed_version() -> str | None:
@@ -109,7 +125,7 @@ def build() -> dict[str, Any]:
                         std_agent=bool(isinstance(cls, type) and issubclass(cls, StdAgent)),
                         winner=path in flags["winners_only"],
                         finalist=path in flags["finalists_only"] or path in flags["winners_only"],
-                        failing=failing.get(path),  # scml-agents' own note on agents that fail with current dependencies
+                        failing=failing.get(path) or OBSERVED_FAILING.get(path),  # why it is known not to run now
                     )
                 )
     return dict(version=installed_version(), agents=agents, errors=errors)

@@ -132,7 +132,9 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: c
 .picked .toggle { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .picker { max-height: 420px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; background: #FCFCFA; }
 .pgroup > .label { margin-bottom: 8px; }
-.pgroup summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.pgroup-head { display: flex; gap: 8px; align-items: baseline; border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.pgroup-head:disabled { cursor: default; opacity: 1; color: inherit; }
+.pgroup-head .chev { color: var(--muted); width: 10px; font-size: 11px; }
 .pick { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
 .pick.on { border: 2px solid var(--blue); background: var(--blue-soft); }
 .pick button { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
