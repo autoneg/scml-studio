@@ -403,6 +403,7 @@ function NegotiationModal({ id, path, liveId, data, onClose }) {
   const who = n ? [...new Set(n.trace.map((x) => x.by))] : [];
   const pi = issues.findIndex((s) => s.includes('price'));
   const qi = issues.findIndex((s) => s.includes('quantity'));
+  const ti = issues.findIndex((s) => s.includes('time'));
   const rounds = n ? Math.max(0, ...n.trace.map((x) => x.round ?? 0)) + 1 : 0;
   const seriesFor = (k) => who.map((w, i) => ({ name: w, color: PALETTE[i % PALETTE.length], values: [...Array(rounds).keys()].map((r) => { const o = n.trace.find((x) => x.by === w && x.round === r); return o && o.offer ? o.offer[k] : null; }) }));
   const [view, setView] = useState('offers');
@@ -438,7 +439,7 @@ function NegotiationModal({ id, path, liveId, data, onClose }) {
       ${view === 'offers' && n.trace.length > 0 && html`<div class="row" style="gap:16px">
         ${pi >= 0 && html`<div style="flex:1 1 300px"><div class="label">Unit price offered</div><${LineChart} series=${seriesFor(pi)} height=${80} dots=${true} label="Price offers by round" /></div>`}
         ${qi >= 0 && html`<div style="flex:1 1 300px"><div class="label">Quantity offered</div><${LineChart} series=${seriesFor(qi)} height=${80} dots=${true} label="Quantity offers by round" /></div>`}
-        ${u && html`<div style="flex:1 1 300px"><div class="label" title="Utility of each agent's own offers to itself; the light line is its no-deal value">Utility of own offers</div><${LineChart} series=${utilSeries()} height=${80} dots=${true} label="Each agent's utility for its own offers by round" /></div>`}
+        ${u && html`<div style="flex:1 1 300px"><div class="label" title="Utility of each agent's own offers to itself; the light line is its no-deal value">Utility of own offers</div><${LineChart} series=${utilSeries()} height=${80} dots=${true} label="Each agent's utility for its own offers by round" /><div class="muted" style="font-size:11px">Light line: that agent's no-deal value.</div></div>`}
       </div>
       <${Legend} items=${who.map((w, i) => ({ name: w, color: PALETTE[i % PALETTE.length] }))} />
       <div class="tbl-wrap" style="max-height:320px;overflow:auto"><table class="t">
@@ -450,6 +451,7 @@ function NegotiationModal({ id, path, liveId, data, onClose }) {
       </table></div>
       ${u && html`<div class="muted" style="font-size:12px">Utility = the agent's profit if that offer were its only contract that day (exogenous contracts included); the sender's own utility is highlighted, with the difference to its no-deal value (${sides.map((r) => `${u[r].id} ${fmtU(u[r].reserved)}`).join(', ')}).
         ${!n.failed && u.seller.agreement != null && html` Agreement: <b class="mono" style=${`color:${colorOf(u.seller.id)}`}>${fmtU(u.seller.agreement)}</b> to ${u.seller.id}, <b class="mono" style=${`color:${colorOf(u.buyer.id)}`}>${fmtU(u.buyer.agreement)}</b> to ${u.buyer.id}.`}</div>`}
+      ${u && ti >= 0 && n.trace.some((x) => x.offer && x.offer[ti] !== n.step) && html`<div class="muted" style="font-size:12px">Offers for another day (time ≠ ${n.step}) do not count in this day's utility function (scml ignores them), so they show the no-deal value.</div>`}
       ${!u && n.utility_note && html`<div class="muted" style="font-size:12px">No utilities: ${n.utility_note}</div>`}`}
     </div>`}
   <//>`;
