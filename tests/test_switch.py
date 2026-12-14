@@ -194,3 +194,30 @@ def test_switch_through_the_api(tmp_path: Path, monkeypatch):
         assert c.post(f"/api/live/{wid}/switch", json=dict(agent=one)).status_code == 400
         c.post(f"/api/live/{wid}/step", json={"n": 100})
         assert c.post(f"/api/live/{wid}/switch", json=dict(agent=one, to="GreedyStdAgent")).status_code == 409
+
+
+@pytest.mark.parametrize("world,year,agents,new", [
+    ("oneshot", 2022, ["GreedyOneShotAgent", "RandDistOneShotAgent"], "SyncRandomOneShotAgent"),
+    ("oneshot", 2025, ["GreedyOneShotAgent", "RandDistOneShotAgent"], "SyncRandomOneShotAgent"),
+    ("std", 2025, ["GreedyStdAgent", "RandomStdAgent"], "SyncRandomStdAgent"),
+])
+def test_switch_in_other_years(runs: Path, world: str, year: int, agents: list[str], new: str):
+    lw = LiveWorld.create(RunSpec(world=world, year=year, agents=agents, n_steps=6, seed=2), runs)
+    assert lw.state()["switchable"]
+    lw.step(2)
+    aid = _factories(lw)[0]["id"]
+    lw.switch(aid, new)
+    assert {a["id"]: a["type"] for a in _factories(lw)}[aid] == new
+    lw.step(100)
+    assert lw.status == "finished", lw.error
+
+
+def test_scml2020_style_worlds_refuse_switching(runs: Path):
+    from scml_studio.agents import builtin_agents
+
+    names = [a["name"] for a in builtin_agents("std", 2023)][:2]
+    lw = LiveWorld.create(RunSpec(world="std", year=2023, agents=names, n_steps=4, seed=1), runs)
+    assert not lw.state()["switchable"]
+    aid = _factories(lw)[0]["id"]
+    with pytest.raises(SwitchRefused):
+        lw.switch(aid, names[-1])

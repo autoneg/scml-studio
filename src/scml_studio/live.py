@@ -334,6 +334,20 @@ class LiveWorld:
     def switches(self) -> list[dict[str, Any]]:
         return switches_of(self.world)
 
+    @property
+    def year(self) -> int | None:
+        return self.spec.year if self.spec else None
+
+    @property
+    def switchable(self) -> bool:
+        """Strategies can be switched in OneShot/Std-style worlds, not SCML2020-style ones."""
+        try:
+            from .agents import track_info
+
+            return track_info(self.kind, self.year)["style"] != "scml2020"
+        except Exception:
+            return False
+
     def _switch(self, changes: list[tuple[str, type]]) -> list[dict[str, Any]]:
         with self._lock:
             if self.status == "running":
@@ -342,6 +356,8 @@ class LiveWorld:
                 raise SwitchRefused("This world stopped with an error")
             if self.finished:
                 raise SwitchRefused("This world has finished; there is nothing left to switch")
+            if not self.switchable:
+                raise SwitchRefused("Strategies can be switched only in OneShot worlds and in Std worlds of SCML 2024 or later (this is an SCML2020-style world)")
             if not changes:
                 raise ValueError("No factory to switch")
             out = switch_strategy(self.world, changes)
@@ -352,12 +368,12 @@ class LiveWorld:
 
     def switch(self, agent_id: str, new_type: str | type) -> list[dict[str, Any]]:
         """Give one factory a new strategy (an agent class, a built-in name or an import path)."""
-        cls = resolve(new_type, self.kind) if isinstance(new_type, str) else new_type
+        cls = resolve(new_type, self.kind, self.year) if isinstance(new_type, str) else new_type
         return self._switch([(agent_id, cls)])
 
     def switch_type(self, old_type: str, new_type: str | type) -> list[dict[str, Any]]:
         """Give every factory now using `old_type` (short or full type name) a new strategy."""
-        cls = resolve(new_type, self.kind) if isinstance(new_type, str) else new_type
+        cls = resolve(new_type, self.kind, self.year) if isinstance(new_type, str) else new_type
         with self._lock:
             ids = [a["id"] for a in world_agents(self.world) if not a["system"] and old_type in (a["type"], a["full_type"])]
             if not ids:
@@ -454,6 +470,8 @@ class LiveWorld:
             spec=self.spec.to_dict() if self.spec else None,
             forked_from=self.forked_from,
             kind=self.kind,
+            year=self.year,
+            switchable=self.switchable,
             switches=self.switches,
         )
 

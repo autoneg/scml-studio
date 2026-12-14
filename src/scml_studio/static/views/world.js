@@ -28,7 +28,12 @@ export function WorldView({ path, liveId }) {
   const [note, setNote] = useState(null);
   const pending = useRef(false);
   const [meta, setMeta] = useState(null);
-  useEffect(() => { if (liveId) api('/api/meta').then(setMeta, () => {}); }, [liveId]);
+  const liveKey = data?.live ? `${data.live.kind}|${data.live.year ?? ''}` : null;
+  useEffect(() => {
+    if (!liveKey) return;
+    const [track, year] = liveKey.split('|');
+    api('/api/agents', { params: year ? { track, year } : { track } }).then(setMeta, () => {});
+  }, [liveKey]);
 
   const load = async () => {
     if (pending.current) return;
@@ -122,7 +127,7 @@ export function WorldView({ path, liveId }) {
     ${T === 0
       ? html`<main class="page"><div class="card empty">Nothing has happened yet. Press Play or step forward to start the world.</div></main>`
       : html`<${WorldBody} data=${data} step=${step} selected=${selected} onSelect=${setSel} mode=${mode} setMode=${setMode} onNeg=${setNegId}
-          switcher=${live && live.status === 'paused' && T < data.n_steps ? { act, busy, kind: live.kind, agents: meta?.agents?.[live.kind] || [] } : null} />`}
+          switcher=${live && live.switchable && live.status === 'paused' && T < data.n_steps ? { act, busy, kind: live.kind, agents: switchOptions(meta) } : null} />`}
     ${negId && html`<${NegotiationModal} id=${negId} path=${path} liveId=${liveId} data=${data} onClose=${() => setNegId(null)} />`}
   `;
 }
@@ -284,6 +289,16 @@ function Insights({ data, step }) {
   </div>`;
 }
 
+// what the switch form offers: scml's built-ins, the user's own agents and scml-agents' strategies
+function switchOptions(m) {
+  if (!m) return [];
+  return [
+    ...(m.builtin || []).map((a) => ({ value: a.name, label: a.path })),
+    ...(m.my_agents || []).map((a) => ({ value: a.path, label: `mine · ${a.name}` })),
+    ...(m.scml_agents?.agents || []).map((a) => ({ value: a.path, label: [a.name, a.team, a.year].filter(Boolean).join(' · ') })),
+  ];
+}
+
 // strategy switches: a switch logged at step S first plays in step index S (shown as step S+1)
 function switchesOf(data, id) {
   return (data.switches || []).filter((x) => id === undefined || x.agent === id);
@@ -339,7 +354,7 @@ function SwitchControl({ data, id, type, switcher, colors }) {
     <div class="field"><label for=${listId + '-in'}>New agent: a built-in name or an import path</label>
       <input id=${listId + '-in'} class="input mono" list=${listId} value=${to} placeholder="e.g. GreedySyncAgent or mypkg.MyAgent"
         onInput=${(e) => setTo(e.target.value)} autocomplete="off" />
-      <datalist id=${listId}>${switcher.agents.filter((a) => a.name !== type).map((a) => html`<option value=${a.name}>${a.path}</option>`)}</datalist>
+      <datalist id=${listId}>${switcher.agents.filter((a) => a.value !== type).map((a) => html`<option value=${a.value}>${a.label}</option>`)}</datalist>
     </div>
     ${same > 1 && html`<label style="display:flex;gap:8px;align-items:center;font-size:13px">
       <input type="checkbox" checked=${all} onChange=${(e) => setAll(e.target.checked)} />
