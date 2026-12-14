@@ -1,7 +1,7 @@
 """Reading tournament folders and running tournaments that can be stopped and resumed.
 
 A tournament is run in a separate process (`python -m scml_studio.tournaments
-<spec.json>`). It is created once with scml's `anac2024_*(configs_only=True)`, then
+<spec.json>`). It is created once with scml's `anac<year>_<track>(configs_only=True)`, then
 run with negmas' `run_tournament`, which skips worlds whose results already exist.
 Stopping kills the process; starting again continues where it stopped.
 """
@@ -136,7 +136,8 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
     s["type"] = s["agent_type"].map(short_type)
     # the controller class, without negmas' adapter prefix, so it can be resolved again
     full = {short_type(t): str(t).split(":")[-1] for t in s["agent_type"].unique()}
-    kind = "std" if any(".std." in v for v in full.values()) else "oneshot"
+    spec = _studio_spec(folder, stage)
+    kind = spec.get("world") or ("std" if any(".std." in v or ".scml2020." in v for v in full.values()) else "oneshot")
     name_col = "agent_name" if "agent_name" in s.columns else "agent_id"
     s["level"] = s[name_col].astype(str).str.extract(r"@(\d+)$")[0]
     s["config"] = s["world"].astype(str).str.split("_").str[0]
@@ -164,6 +165,8 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
         path=str(folder),
         stage=str(stage),
         world=kind,
+        year=spec.get("year"),
+        self_play=bool(spec.get("self_play")),
         complete=complete,
         n_done=len(list(stage.glob("*/results.json"))) or len(worlds),
         n_expected=expected,
@@ -180,10 +183,36 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
 # running
 # ---------------------------------------------------------------------------
 
-GENERATORS = {
-    "oneshot": ("anac2024_oneshot", "anac2024_oneshot_world_generator", "balance_calculator_oneshot"),
-    "std": ("anac2024_std", "anac2024_std_world_generator", "balance_calculator_std"),
-}
+def _studio_spec(folder: Path, stage: Path) -> dict[str, Any]:
+    """The spec scml-studio saved when it started this tournament (empty for others)."""
+    for d in (folder, stage, stage.parent):
+        p = d / "studio-tournament.json"
+        if p.exists():
+            try:
+                with open(p) as f:
+                    return json.load(f)
+            except Exception:
+                return {}
+    return {}
+
+
+def runner_args(spec: dict[str, Any]) -> dict[str, Any]:
+    """Competitors (and background agents) for scml's `anac<year>_<track>` runner.
+
+    A self-play tournament has one agent in every factory. negmas' `tournament` only
+    runs while there are at least two competitors, so the agent competes against
+    itself as two competitors, with itself as the only non-competitor too.
+    """
+    from .agents import resolve
+
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
+    comps = [resolve(c, kind, year) for c in spec["competitors"]]
+    if spec.get("self_play"):
+        if len(comps) != 1:
+            raise ValueError("A self-play tournament has exactly one agent")
+        # negmas then runs two worlds per configuration (both orders of [A, A]), which it needs for fairness
+        return dict(competitors=[comps[0], comps[0]], non_competitors=[comps[0]], n_competitors_per_world=2)
+    return dict(competitors=comps)
 
 
 class TournamentRun:
@@ -197,7 +226,12 @@ class TournamentRun:
 
     @classmethod
     def create(cls, spec: dict[str, Any], tournaments_dir: Path) -> "TournamentRun":
-        name = spec.get("name") or f"t-{time.strftime('%Y%m%d-%H%M%S')}"
+        name = spec.get("name")
+        if not name:  # two tournaments started within a second get different folders
+            base = f"t-{time.strftime('%Y%m%d-%H%M%S')}"
+            name, i = base, 2
+            while (tournaments_dir / name).exists():
+                name, i = f"{base}-{i}", i + 1
         folder = tournaments_dir / name
         folder.mkdir(parents=True, exist_ok=False)
         spec = dict(spec, name=name)
@@ -256,22 +290,19 @@ class TournamentRun:
 
 def _worker(folder: Path) -> None:
     """Runs inside the child process."""
-    from negmas.helpers import get_class
     from negmas.tournaments import evaluate_tournament, run_tournament
     import scml.utils as su
 
     with open(folder / "studio-tournament.json") as f:
         spec = json.load(f)
-    kind = spec.get("world", "oneshot")
-    fn, gen, calc = GENERATORS[kind]
+    from .agents import track_info
+
+    info = track_info(spec.get("world", "oneshot"), spec.get("year"))
+    fn, gen, calc = info["runner"], info["generator"], info["calculator"]
     stage = find_stage(folder)
     if stage is None:
-        competitors = [get_class(c) if "." in c else c for c in spec["competitors"]]
-        from .agents import resolve
-
-        competitors = [resolve(c, kind) if isinstance(c, str) else c for c in competitors]
         path = getattr(su, fn)(
-            competitors=competitors,
+            **runner_args(spec),
             n_configs=int(spec.get("n_configs", 2)),
             n_runs_per_world=int(spec.get("n_runs_per_world", 1)),
             n_steps=int(spec.get("n_steps", 20)),

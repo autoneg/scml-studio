@@ -20,7 +20,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .agents import WORLDS, builtin_agents
+from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks
+from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
 from .experiments import CONTEXTS, ExperimentRun, experiment_summary
 from .library import Library, classify
@@ -65,6 +66,7 @@ class State:
         self.experiments: dict[str, ExperimentRun] = {}
         self._world_cache: dict[str, tuple[float, WorldData]] = {}
         self.lock = threading.Lock()
+        self.catalog = AgentCatalog(self.home / "cache")
 
     def world(self, path: str) -> WorldData:
         """A world folder, cached until a file in it changes."""
@@ -114,6 +116,7 @@ class State:
             t.stop()
         for x in self.experiments.values():
             x.stop()
+        self.catalog.shutdown()
 
 
 def create_app(state: State | None = None) -> FastAPI:
@@ -134,8 +137,24 @@ def create_app(state: State | None = None) -> FastAPI:
             home=str(st.home),
             worlds=sorted(WORLDS),
             agents={k: builtin_agents(k) for k in WORLDS},
+            default_year=DEFAULT_YEAR,
+            tracks=[{k: t[k] for k in ("track", "year", "label", "style", "defaults")} for t in tracks()],
             contexts={k: [dict(name=n, cls=c) for n, c in v] for k, v in CONTEXTS.items()},
         )
+
+    @app.get("/api/agents")
+    def agents(track: str = "oneshot", year: int | None = None, retry: bool = False):
+        """The agents that can play in this track and year: scml's own and scml-agents'.
+
+        scml-agents' list is built in the background the first time (status "loading")."""
+        try:
+            t = track_info(track, year)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if retry:
+            st.catalog.retry()
+        return dict(track=track, year=t["year"], label=t["label"], style=t["style"], defaults=t["defaults"],
+                    builtin=builtin_agents(track, t["year"]), scml_agents=st.catalog.for_track(track, t["style"]))
 
     @app.get("/api/library")
     def library(refresh: bool = False):
@@ -291,8 +310,20 @@ def create_app(state: State | None = None) -> FastAPI:
     # ---- tournaments -------------------------------------------------------
     @app.post("/api/tournaments")
     def tournament_create(spec: dict[str, Any] = Body(...)):
-        if len(spec.get("competitors") or []) < 2:
-            raise HTTPException(400, "Choose at least two competitors")
+        comps = spec.get("competitors") or []
+        if spec.get("self_play"):
+            if len(comps) != 1:
+                raise HTTPException(400, "A self-play tournament has exactly one agent")
+        elif len(comps) < 2:
+            raise HTTPException(400, "Choose at least two competitors (or run a self-play tournament)")
+        from .agents import resolve
+
+        try:  # fail fast on an unknown year or agent, before a process is started
+            track_info(spec.get("world", "oneshot"), spec.get("year"))
+            for c in comps:
+                resolve(c, spec.get("world", "oneshot"), spec.get("year"))
+        except Exception as e:
+            raise HTTPException(400, str(e)) from e
         t = TournamentRun.create(spec, st.home / "tournaments")
         st.tournaments[str(t.folder)] = t
         t.start()

@@ -55,7 +55,7 @@ export function TournamentView({ path }) {
   const leader = data.leaderboard[0], last = data.leaderboard[data.leaderboard.length - 1];
   // the level where the weakest type loses most against the leader
   let levelGap = null;
-  if (leader && last && levels.length > 1) {
+  if (leader && last && leader !== last && levels.length > 1) {
     levelGap = levels.map((l) => [l, (data.by_level[leader.type]?.[l] ?? 0) - (data.by_level[last.type]?.[l] ?? 0)]).sort((a, b) => b[1] - a[1])[0];
   }
   const worst = last ? data.worlds.filter((w) => w.path && w.scores[last.type] !== null && w.scores[last.type] !== undefined).sort((a, b) => a.scores[last.type] - b.scores[last.type])[0] : null;
@@ -65,6 +65,8 @@ export function TournamentView({ path }) {
       <h1 style="font-size:24px">Who wins, by how much, and is it real?</h1>
       <${StatusChip} status=${status} />
       <span class="mono muted" style="font-size:13px">${data.n_done} / ${data.n_expected ?? '?'} worlds</span>
+      ${(data.year || data.run?.spec?.year) && html`<span class="chip idle">${data.world === 'std' ? 'Standard' : 'OneShot'} · SCML ${data.year || data.run.spec.year}</span>`}
+      ${(data.self_play || data.run?.spec?.self_play) && html`<span class="chip run" title="Every factory runs the same agent">self-play</span>`}
       <div style="flex:1"></div>
       ${data.run && status !== 'finished' && html`<button class=${'btn' + (running ? '' : ' primary')} onClick=${() => control(running ? 'stop' : 'start')} disabled=${busy}>${running ? 'Stop' : 'Resume'}</button>`}
     </section>
@@ -97,7 +99,7 @@ export function TournamentView({ path }) {
         <${Heat} rows=${types} cols=${data.configs} get=${(r, c) => data.by_config[r]?.[c]} /></section>`}
       <section class="card" style="flex:1 1 300px"><h2>Next questions</h2><p class="sub">Each opens a ready-made view.</p>
         <div class="stack" style="gap:8px">
-          ${last && leader && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/new/experiment', { test: last.full_type || last.type, baseline: leader.full_type || leader.type, world: data.world || 'oneshot' })}>
+          ${last && leader && last !== leader && !data.self_play && (!data.year || data.year === 2024) && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/new/experiment', { test: last.full_type || last.type, baseline: leader.full_type || leader.type, world: data.world || 'oneshot' })}>
             <b>${shortType(last.type)} against ${shortType(leader.type)}, controlled</b><br /><span class="muted" style="font-size:12px">Identical worlds with only that agent swapped</span></a>`}
           ${worst && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/world', { path: worst.path })}>
             <b>Replay ${shortType(last.type)}'s worst world</b><br /><span class="muted" style="font-size:12px">Score ${fmt(worst.scores[last.type])} · ${worst.config}</span></a>`}

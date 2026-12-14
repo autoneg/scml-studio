@@ -124,3 +124,21 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: c
 .exo-track { flex: 1 1 60px; min-width: 30px; height: 6px; background: #F0EFEA; border-radius: 3px; overflow: hidden; }
 .exo-bar { height: 100%; border-radius: 3px; }
 .exo-none { grid-column: span 2; font-size: 12px; }
+||||||| parent of 736ec31 (Choose the SCML year and track, list scml-agents strategies, self-play)
+
+
+/* agent picker (forms) */
+.picked { display: flex; flex-wrap: wrap; gap: 6px; min-height: 36px; align-items: center; }
+.picked .toggle { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.picker { max-height: 420px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; background: #FCFCFA; }
+.pgroup > .label { margin-bottom: 8px; }
+.pgroup summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.pick { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+.pick.on { border: 2px solid var(--blue); background: var(--blue-soft); }
+.pick button { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.pick-main { padding: 6px 10px; font-size: 13px; min-height: 34px; text-align: left; display: inline-flex; gap: 6px; align-items: center; }
+.pick-sp { padding: 0 9px; border-left: 1px solid var(--line-soft) !important; color: var(--orange) !important; font-size: 15px; }
+.pick-sp:hover { background: var(--orange-soft) !important; }
+.badge { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 999px; }
+.badge.win { background: var(--orange-soft); color: #8A3B0A; }
+.badge.fin { background: var(--blue-soft); color: var(--blue-dark); }

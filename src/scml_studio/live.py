@@ -38,16 +38,17 @@ __all__ = ["RunSpec", "LiveWorld", "build_world", "save_world", "world_agents"]
 class RunSpec:
     """What to run. Everything is plain data so it can be saved and shown."""
 
-    world: str = "oneshot"  # oneshot | std
+    world: str = "oneshot"  # the track: oneshot | std
     agents: list[str] = field(default_factory=lambda: ["GreedyOneShotAgent", "RandDistOneShotAgent"])
     n_steps: int = 50
     n_processes: int = 2
     seed: int | None = None
     name: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)  # passed to World.generate
+    year: int | None = None  # the SCML year; None (older specs) means 2024
 
     def to_dict(self) -> dict[str, Any]:
-        return dict(world=self.world, agents=self.agents, n_steps=self.n_steps, n_processes=self.n_processes, seed=self.seed, name=self.name, extra=self.extra)
+        return dict(world=self.world, year=self.year, agents=self.agents, n_steps=self.n_steps, n_processes=self.n_processes, seed=self.seed, name=self.name, extra=self.extra)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "RunSpec":
@@ -62,12 +63,13 @@ def _seed(seed: int | None) -> None:
 
 def build_world(spec: RunSpec, config: dict[str, Any] | None = None):
     """A fresh world from a spec, or from an already generated config."""
-    W = world_class(spec.world)
+    W = world_class(spec.world, spec.year)
     _seed(spec.seed)
     if config is None:
-        types = [resolve(a, spec.world) for a in spec.agents]
+        types = [resolve(a, spec.world, spec.year) for a in spec.agents]
         config = W.generate(agent_types=types, n_steps=spec.n_steps, n_processes=spec.n_processes, **spec.extra)
-    name = spec.name or f"{spec.world}-{time.strftime('%Y%m%d-%H%M%S')}"
+    tag = spec.world if spec.year is None else f"{spec.world}{spec.year}"
+    name = spec.name or f"{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
     return W(**config, name=name, no_logs=True)
 
 
