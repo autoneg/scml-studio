@@ -32,7 +32,7 @@ from .data import WorldData, _normalize_contracts, is_system_agent, level_of, sh
 
 patches.apply()
 
-__all__ = ["RunSpec", "LiveWorld", "build_world", "save_world", "world_agents"]
+__all__ = ["RunSpec", "LiveWorld", "build_world", "save_world", "world_agents", "world_kind", "switch_strategy", "switches_of", "SwitchRefused"]
 
 
 @dataclass
@@ -75,6 +75,91 @@ def build_world(spec: RunSpec, config: dict[str, Any] | None = None):
     w = W(**config, name=name, no_logs=True)
     apply_level(w, spec.log_level)
     return w
+
+
+class SwitchRefused(RuntimeError):
+    """A strategy switch asked for while the world cannot take one (running, finished, failed)."""
+
+
+def world_kind(world) -> str:
+    """oneshot | std, from the world's class (a resumed world may have no spec)."""
+    from .agents import WORLDS
+
+    for kind, (path, _, _) in WORLDS.items():
+        try:
+            if isinstance(world, world_class(kind)):
+                return kind
+        except Exception:
+            pass
+    return "std" if "std" in type(world).__name__.lower() else "oneshot"
+
+
+def switches_of(world) -> list[dict[str, Any]]:
+    """The strategy switches made on this world (kept on the world, so checkpoints keep them)."""
+    return list(getattr(world, "_studio_switches", None) or [])
+
+
+def _new_strategy(cls: type, adapter):
+    """A strategy object wired to an existing factory exactly as the world wires one at creation."""
+    from scml.oneshot.agent import OneShotAgent
+
+    if not (isinstance(cls, type) and issubclass(cls, OneShotAgent)):
+        raise ValueError(f"{getattr(cls, '__name__', cls)} is not an SCML agent (a OneShotAgent or StdAgent subclass)")
+    obj = cls()
+    obj.id = adapter.id
+    obj.name = adapter.name
+    obj.connect_to_oneshot_adapter(adapter)
+    return obj
+
+
+def switch_strategy(world, changes: list[tuple[str, type]]) -> list[dict[str, Any]]:
+    """Give some factories new strategies, between steps.
+
+    Each factory keeps its adapter (so its id, awi, ufun, contracts and stats stay), and
+    only the wrapped strategy (`adapter._obj`) is replaced, wired the way scml does it in
+    `SCMLBaseWorld.__init__` (id/name copied, `connect_to_oneshot_adapter`), then
+    initialised the way the world initialises it (`adapter.init()`) if the world has
+    already started. No negotiation spans a step boundary in SCML 2024 worlds, so nothing
+    still refers to the old strategy. All or nothing: on any error the old ones come back.
+    """
+    agents = world.agents
+    prepared = []
+    for aid, cls in changes:
+        if aid not in agents:
+            raise ValueError(f"No agent {aid!r} in this world")
+        ad = agents[aid]
+        if is_system_agent(aid) or getattr(ad, "_obj", None) is None:
+            raise ValueError(f"{aid} is a system agent; only factories can switch strategy")
+        prepared.append((aid, ad, ad._obj, _new_strategy(cls, ad)))
+    befores = [ad.type_name for _, ad, _, _ in prepared]
+    swapped = []
+    try:
+        for aid, ad, old, new in prepared:
+            ad._obj = new
+            swapped.append((ad, old))
+            if ad.initialized:
+                ad.init()  # connects the strategy again and calls its init()
+    except Exception:
+        for ad, old in swapped:
+            ad._obj = old
+            old.connect_to_oneshot_adapter(ad)
+        raise
+    ids = list(agents)
+    step = int(world.current_step)
+    log = getattr(world, "_studio_switches", None)
+    if log is None:
+        log = world._studio_switches = []
+    out = []
+    for (aid, ad, old, new), before in zip(prepared, befores):
+        i = ids.index(aid)
+        for attr, value in (("agent_types", ad.type_name), ("controller_types", type(new)._type_name()), ("agent_unique_types", ad.type_name)):
+            lst = getattr(world, attr, None)
+            if isinstance(lst, list) and i < len(lst):
+                lst[i] = value
+        rec = {"step": step, "agent": aid, "from": short_type(before), "to": short_type(ad.type_name), "from_full": before, "to_full": ad.type_name, "time": time.time()}
+        log.append(rec)
+        out.append(rec)
+    return out
 
 
 def _jsonable(x: Any) -> Any:
@@ -230,6 +315,45 @@ class LiveWorld:
     def _bump(self) -> None:
         self.version += 1
 
+    # ---- strategy switching ---------------------------------------------
+    @property
+    def kind(self) -> str:
+        return self.spec.world if self.spec else world_kind(self.world)
+
+    @property
+    def switches(self) -> list[dict[str, Any]]:
+        return switches_of(self.world)
+
+    def _switch(self, changes: list[tuple[str, type]]) -> list[dict[str, Any]]:
+        with self._lock:
+            if self.status == "running":
+                raise SwitchRefused("Pause the world before switching strategies")
+            if self.status == "error":
+                raise SwitchRefused("This world stopped with an error")
+            if self.finished:
+                raise SwitchRefused("This world has finished; there is nothing left to switch")
+            if not changes:
+                raise ValueError("No factory to switch")
+            out = switch_strategy(self.world, changes)
+            self._cache = None
+            self.checkpoint()  # a stop-and-continue (or a fork from here) keeps the switch
+            self._bump()
+            return out
+
+    def switch(self, agent_id: str, new_type: str | type) -> list[dict[str, Any]]:
+        """Give one factory a new strategy (an agent class, a built-in name or an import path)."""
+        cls = resolve(new_type, self.kind) if isinstance(new_type, str) else new_type
+        return self._switch([(agent_id, cls)])
+
+    def switch_type(self, old_type: str, new_type: str | type) -> list[dict[str, Any]]:
+        """Give every factory now using `old_type` (short or full type name) a new strategy."""
+        cls = resolve(new_type, self.kind) if isinstance(new_type, str) else new_type
+        with self._lock:
+            ids = [a["id"] for a in world_agents(self.world) if not a["system"] and old_type in (a["type"], a["full_type"])]
+            if not ids:
+                raise ValueError(f"No factory uses {old_type}")
+            return self._switch([(aid, cls) for aid in ids])
+
     # ---- persistence ----------------------------------------------------
     def checkpoint(self) -> Path:
         with self._lock:
@@ -250,6 +374,9 @@ class LiveWorld:
         last few; a fork from any other step replays from the nearest earlier one."""
         steps = sorted(c["step"] for c in self.checkpoints())
         keep = set(steps[-keep_last:]) | {s for s in steps if s == 0 or s % keep_every == 0}
+        # a fork replays from the nearest earlier checkpoint: keep the ones taken at a strategy
+        # switch, or a fork past the switch would replay with the old strategy
+        keep |= {int(x["step"]) for x in self.switches}
         for s in steps:
             if s not in keep:
                 (self.folder / "checkpoints" / f"step-{s:05d}.ckpt").unlink(missing_ok=True)
@@ -278,6 +405,7 @@ class LiveWorld:
             spec=self.spec.to_dict() if self.spec else None,
             forked_from=getattr(self, "forked_from", None),
             agents=self._agents(),
+            switches=self.switches,
             updated=time.time(),
         )
         with open(self.folder / "studio.json", "w") as f:
@@ -315,6 +443,8 @@ class LiveWorld:
             checkpoints=self.checkpoints(),
             spec=self.spec.to_dict() if self.spec else None,
             forked_from=self.forked_from,
+            kind=self.kind,
+            switches=self.switches,
         )
 
 
@@ -354,6 +484,7 @@ def snapshot_world(world, folder: Path | None = None) -> WorldData:
         negotiations=negs,
         ufuns=dict(recorded(world)),
         log_level=log_level_of(world),
+        switches=switches_of(world),
         info=dict(world.info or {}),
         scores=scores,
         path=str(folder) if folder else None,
@@ -373,7 +504,7 @@ def save_world(world, folder: Path, snapshot: WorldData | None = None, extra_met
         json.dump({k: _jsonable(v) for k, v in (world.info or {}).items()}, f, default=str)
     meta_path = folder / "studio.json"
     if extra_meta is not None or not meta_path.exists():
-        meta = dict(kind="world", log_level=log_level_of(world), name=world.name, world_type=type(world).__name__, n_steps=int(world.n_steps), current_step=int(world.current_step), status="finished" if world.current_step >= world.n_steps else "paused", agents=d.agents, updated=time.time())
+        meta = dict(kind="world", log_level=log_level_of(world), name=world.name, world_type=type(world).__name__, n_steps=int(world.n_steps), current_step=int(world.current_step), status="finished" if world.current_step >= world.n_steps else "paused", agents=d.agents, switches=switches_of(world), updated=time.time())
         meta.update(extra_meta or {})
         with open(meta_path, "w") as f:
             json.dump(meta, f, indent=1, default=str)

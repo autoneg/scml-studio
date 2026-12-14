@@ -25,7 +25,7 @@ from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
 from .experiments import CONTEXTS, ExperimentRun, context_takes_year, experiment_summary
 from .library import Library, classify
-from .live import LiveWorld, RunSpec, snapshot_world
+from .live import LiveWorld, RunSpec, SwitchRefused, snapshot_world
 from .ufuns import capture, recorded
 from .tournaments import TournamentRun, tournament_summary
 
@@ -344,6 +344,26 @@ def create_app(state: State | None = None) -> FastAPI:
             lw.checkpoint()
         elif action == "speed":
             lw.delay = max(0.0, float(body.get("delay", 0.3)))
+        elif action == "switch":
+            # {agent, to} switches one factory; {type, to} (or {agent, to, all: true}) every
+            # factory now using that type
+            to = str(body.get("to") or "").strip()
+            if not to:
+                raise HTTPException(400, "Say which agent type to switch to")
+            try:
+                old_type = body.get("type")
+                if not old_type and body.get("all"):
+                    old_type = next((a["type"] for a in lw._agents() if a["id"] == body.get("agent")), None)
+                    if old_type is None:
+                        raise ValueError(f"No agent {body.get('agent')!r} in this world")
+                if old_type:
+                    lw.switch_type(str(old_type), to)
+                else:
+                    lw.switch(str(body.get("agent") or ""), to)
+            except SwitchRefused as e:
+                raise HTTPException(409, str(e)) from e
+            except Exception as e:
+                raise HTTPException(400, f"Could not switch: {e}") from e
         elif action == "fork":
             at = int(body.get("step", lw.current_step))
             ck = lw.checkpoint_at(at)

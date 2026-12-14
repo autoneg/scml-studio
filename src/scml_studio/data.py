@@ -134,6 +134,7 @@ class WorldData:
     focus: list[str] = field(default_factory=list)  # agents to select first (e.g. the tested agent)
     ufuns: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)  # step -> agent -> ufun params
     log_level: str | None = None  # summary | negotiations | full, when known (see loglevel.py)
+    switches: list[dict[str, Any]] = field(default_factory=list)  # strategy switches: step, agent, from, to
 
     # ---- derived views -------------------------------------------------
     @property
@@ -215,6 +216,7 @@ class WorldData:
             log_level=self.log_level,
             has_ufuns=bool(self.ufuns),
             focus=self.focus,
+            switches=[{k: v for k, v in x.items() if k != "time"} for x in self.switches],
             scores={k: _num(v) for k, v in self.scores.items()},
             info=_jsonable_info(self.info),
         )
@@ -512,4 +514,5 @@ def load_world_folder(folder: Path | str) -> WorldData:
         focus=list(meta.get("focus") or []),
         ufuns=load_ufuns(folder),
         log_level=meta.get("log_level") or (meta.get("spec") or {}).get("log_level") or read_level(folder),
+        switches=list(meta.get("switches") or []),
     )
