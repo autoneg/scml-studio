@@ -11,21 +11,32 @@ __all__ = ["builtin_agents", "resolve", "world_class", "WORLDS", "DEFAULT_YEAR",
 
 
 def user_path_setup() -> None:
-    """Make agents in the launch directory importable (console scripts do not add it)."""
+    """Make agents importable: the launch directory first, then your registered agents' folders.
+
+    Console scripts do not add the launch directory. Registered folders are appended, so they
+    never shadow an installed package of the same name.
+    """
     import os
     import sys
+
+    from .myagents import roots
 
     cwd = os.getcwd()
     if cwd not in sys.path:
         sys.path.insert(0, cwd)
+    for r in roots():
+        if r not in sys.path:
+            sys.path.append(r)
 
 
 def child_env() -> dict[str, str]:
-    """Environment for worker processes: the launch directory on PYTHONPATH."""
+    """Environment for worker processes: the launch directory and registered agents on PYTHONPATH."""
     import os
 
+    from .myagents import roots
+
     env = dict(os.environ)
-    parts = [os.getcwd()] + [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x]
+    parts = [os.getcwd()] + [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x] + roots()
     env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(parts))
     return env
 

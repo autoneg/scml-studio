@@ -19,8 +19,8 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, loglevel
-from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks
+from . import __version__, loglevel, myagents
+from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks, user_path_setup
 from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
 from .experiments import CONTEXTS, ExperimentRun, context_takes_year, experiment_summary
@@ -155,7 +155,50 @@ def create_app(state: State | None = None) -> FastAPI:
         if retry:
             st.catalog.retry()
         return dict(track=track, year=t["year"], label=t["label"], style=t["style"], defaults=t["defaults"],
-                    builtin=builtin_agents(track, t["year"]), scml_agents=st.catalog.for_track(track, t["style"]))
+                    builtin=builtin_agents(track, t["year"]), scml_agents=st.catalog.for_track(track, t["style"]),
+                    my_agents=myagents.agents_for(t["style"]))
+
+    # ---- your own agents on disk -------------------------------------------
+    @app.get("/api/my-agents")
+    def my_agents_list():
+        return dict(agents=[dict(e, exists=Path(e["path"]).exists()) for e in myagents.load()], home=str(myagents.registry_path()))
+
+    @app.post("/api/my-agents/scan")
+    def my_agents_scan(path: str = Body(..., embed=True)):
+        try:
+            return myagents.scan(path)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/my-agents")
+    def my_agents_add(path: str = Body(..., embed=True), classes: list[str] | None = Body(None, embed=True)):
+        try:
+            e = myagents.register(path, classes)
+        except ValueError as ex:
+            raise HTTPException(400, str(ex)) from ex
+        myagents.refresh()
+        user_path_setup()
+        return e
+
+    @app.delete("/api/my-agents/{entry_id}")
+    def my_agents_remove(entry_id: str):
+        myagents.remove(entry_id)
+        return dict(ok=True)
+
+    @app.post("/api/my-agents/{entry_id}/{action}")
+    def my_agents_action(entry_id: str, action: str):
+        try:
+            if action == "rescan":
+                return myagents.rescan(entry_id)
+            if action == "snapshot":
+                e = myagents.snapshot(entry_id)
+                user_path_setup()
+                return e
+        except KeyError as ex:
+            raise HTTPException(404, str(ex)) from ex
+        except ValueError as ex:
+            raise HTTPException(400, str(ex)) from ex
+        raise HTTPException(404, f"Unknown action {action}")
 
     @app.get("/api/library")
     def library(refresh: bool = False):
@@ -207,6 +250,7 @@ def create_app(state: State | None = None) -> FastAPI:
     # ---- live worlds -------------------------------------------------------
     @app.post("/api/live")
     def live_create(spec: dict[str, Any] = Body(...)):
+        myagents.refresh()  # read your agents' files again: new worlds use your latest edits
         try:
             spec = dict(spec, log_level=loglevel.check(spec.get("log_level")))
             lw = LiveWorld.create(RunSpec.from_dict(spec), st.home / "runs")
@@ -218,6 +262,7 @@ def create_app(state: State | None = None) -> FastAPI:
     @app.post("/api/live/resume")
     def live_resume(path: str = Body(..., embed=True), step: int | None = Body(None, embed=True), fork: bool = Body(False, embed=True)):
         """Continue a saved run from its latest checkpoint (or the last one at or before `step`)."""
+        myagents.refresh()
         p = Path(path)
         ck = p if p.suffix == ".ckpt" else _pick_checkpoint(p, step)
         if ck is None:

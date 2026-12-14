@@ -1,6 +1,7 @@
 // Forms to start a world or a tournament: SCML year + track, agents from scml and scml-agents, self-play.
 import { useEffect, useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, shortType, ErrorBox } from '../lib.js';
+import { AddAgentFromDisk } from './myagents.js';
 
 const TRACK_NAMES = { oneshot: 'OneShot', std: 'Standard' };
 const lastPart = (p) => (p || '').split('.').pop();
@@ -75,7 +76,8 @@ export function AgentPicker({ track, year, chosen, setChosen, min = 1, single = 
   const [custom, setCustom] = useState('');
   const [q, setQ] = useState('');
   const [top, setTop] = useState(false);
-  const [opened, setOpened] = useState({});  // year -> open, once the user toggles a group
+  const [opened, setOpened] = useState({});
+  const [adding, setAdding] = useState(false);  // year -> open, once the user toggles a group
   const [poll, setPoll] = useState(0);
   const [{ data, error }, reload] = useApi(() => api('/api/agents', { params: { track, year } }), [track, year], poll);
   const loading = data?.scml_agents?.status === 'loading';
@@ -84,12 +86,14 @@ export function AgentPicker({ track, year, chosen, setChosen, min = 1, single = 
   if (!data) return html`<div class="muted">Loading agents…</div>`;
   const builtin = data.builtin;
   const sa = data.scml_agents;
-  const known = new Map([...builtin.map((a) => [a.name, { label: a.name }]), ...sa.agents.map((a) => [a.path, { label: a.name, a }])]);
+  const mine = data.my_agents || [];
+  const known = new Map([...builtin.map((a) => [a.name, { label: a.name }]), ...sa.agents.map((a) => [a.path, { label: a.name, a }]), ...mine.map((a) => [a.path, { label: a.name }])]);
   const labelOf = (v) => known.get(v)?.label || lastPart(v) || v;
   const pick = (v) => setChosen(single ? [v] : chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v]);
   const needle = q.trim().toLowerCase();
   const match = (...xs) => !needle || xs.some((x) => String(x || '').toLowerCase().includes(needle));
   const bi = builtin.filter((a) => match(a.name, a.path));
+  const my = mine.filter((a) => match(a.name, a.path, a.source, 'mine'));
   const sas = sa.agents.filter((a) => (!top || a.winner || a.finalist) && match(a.name, a.team, a.year, a.path, a.winner && 'winner', a.finalist && 'finalist'));
   const years = [...new Set(sas.map((a) => a.year))].sort((a, b) => (a === year ? -1 : b === year ? 1 : String(b).localeCompare(String(a))));
   const sp = (v) => onSelfPlay && (() => onSelfPlay(v, labelOf(v)));
@@ -102,6 +106,12 @@ export function AgentPicker({ track, year, chosen, setChosen, min = 1, single = 
       <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" checked=${top} onChange=${(e) => setTop(e.target.checked)} /> winners & finalists only</label>
     </div>
     <div class="picker">
+      ${!top && (my.length > 0 || adding || !needle) && html`<div class="pgroup"><div style="display:flex;gap:10px;align-items:baseline"><div class="label">My agents</div>
+          ${!adding && html`<button type="button" class="linkish" style="font-size:12px" onClick=${() => setAdding(true)}>+ add from disk</button>`}</div>
+        ${my.length > 0 && html`<div class="toggles" style="margin-top:8px">${my.map((a) => html`<${AgentChip} label=${a.name} title=${`${a.path}\nfrom ${a.source}${a.exists ? '' : ' (missing)'}`} on=${chosen.includes(a.path)} toggle=${() => pick(a.path)} onSelfPlay=${sp(a.path)} selfPlayLabel=${spLabel(a.path)} />`)}</div>`}
+        ${!my.length && !adding && html`<div class="muted" style="font-size:12px;margin-top:4px">${mine.length ? 'None matches.' : 'Add an agent you are working on from a file or folder; new worlds always use your latest edits.'}</div>`}
+        ${adding && html`<div style="margin-top:8px"><${AddAgentFromDisk} compact=${true} onCancel=${() => setAdding(false)} onAdded=${(e) => { setAdding(false); reload(); const fits = e.classes.filter((c) => (c.family === 'scml2020') === (data.style === 'scml2020')).map((c) => c.path); if (fits.length) setChosen(single ? fits.slice(0, 1) : [...chosen, ...fits.filter((x) => !chosen.includes(x))]); }} /></div>`}
+      </div>`}
       ${bi.length > 0 && !top && html`<div class="pgroup"><div class="label">scml built-ins</div><div class="toggles">
         ${bi.map((a) => html`<${AgentChip} label=${shortType(a.name)} title=${a.path} on=${chosen.includes(a.name)} toggle=${() => pick(a.name)} onSelfPlay=${sp(a.name)} selfPlayLabel=${spLabel(a.name)} />`)}</div></div>`}
       ${sa.status === 'loading' && html`<div class="muted" style="font-size:13px;padding:6px 0">Loading the scml-agents strategies… The first time takes up to a minute; the list is cached afterwards.</div>`}

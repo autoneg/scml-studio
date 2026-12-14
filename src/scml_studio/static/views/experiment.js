@@ -16,6 +16,7 @@ const DEFAULT_OPP = { oneshot: ['GreedyOneShotAgent', 'RandDistOneShotAgent', 'E
 
 export function ExperimentBuilder({ preset }) {
   const [{ data: meta, error: metaErr }] = useApi(() => api('/api/meta'), []);
+  const [{ data: mine }] = useApi(() => api('/api/my-agents'), []);
   const [world, setWorld] = useState(preset.world || 'oneshot');
   const [year, setYear] = useState(preset.year ? +preset.year : 2024);
   const [test, setTest] = useState(preset.test || '');
@@ -77,7 +78,8 @@ export function ExperimentBuilder({ preset }) {
       <button class="btn primary" type="submit" disabled=${busy || !test.trim() || !baseline.trim()}>Run ${nRuns} worlds</button>
     </section>
     <${ErrorBox} error=${err} />
-    <datalist id="agent-list">${agents.map((a) => html`<option value=${a.name}>${a.path}</option>`)}</datalist>
+    <datalist id="agent-list">${agents.map((a) => html`<option value=${a.name}>${a.path}</option>`)}
+      ${(mine?.agents || []).flatMap((e) => e.classes.filter((c) => c.family === 'oneshot')).map((c) => html`<option value=${c.path}>My agent: ${c.name}</option>`)}</datalist>
     <div class="row" style="gap:18px">
       <section class="stack" style="flex:1 1 340px;min-width:0">
         <div class="card stack" style="gap:10px"><h2>1 · Agent under test</h2>
@@ -85,7 +87,7 @@ export function ExperimentBuilder({ preset }) {
             ${meta.worlds.map((w) => html`<option value=${w} selected=${w === world}>${w === 'oneshot' ? 'OneShot' : 'Standard'}</option>`)}</select></label>
           <label class="field"><span>SCML year</span><select class="input" onChange=${(e) => { const y = +e.target.value; setYear(y); if (context && !(y === 2024 || contexts.find((c) => c.cls === context)?.any_year)) setContext(''); }}>
             ${years.map((y) => html`<option value=${y} selected=${y === year}>${y}</option>`)}</select></label>
-          <label class="field"><span>Agent: a built-in name or an import path like mypkg.MyAgent</span>
+          <label class="field"><span>Agent: a built-in name, one of your agents (see the Library) or an import path like mypkg.MyAgent</span>
             <input class="input mono" list="agent-list" value=${test} onInput=${(e) => setTest(e.target.value)} placeholder="mypkg.MyAgent" required /></label>
           <label class="field"><span>Baseline to compare against</span>
             <input class="input mono" list="agent-list" value=${baseline} onInput=${(e) => setBaseline(e.target.value)} required /></label>

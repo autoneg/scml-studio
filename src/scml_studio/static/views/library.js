@@ -1,6 +1,7 @@
 // Library: everything on this machine, plus the ways to start something new.
 import { useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, href, StatusChip, ErrorBox } from '../lib.js';
+import { MyAgentsCard } from './myagents.js';
 
 const ROUTE = { world: '/world', tournament: '/tournament', experiment: '/experiment' };
 const KIND = { world: 'World', tournament: 'Tournament', experiment: 'Experiment', live: 'Live world' };
@@ -51,6 +52,7 @@ export function Library() {
         <${ErrorBox} error=${openErr} />
       </form>
     </div>
+    <${MyAgentsCard} />
     <${ErrorBox} error=${error} />
     ${data?.live?.length > 0 && html`<section class="card"><h2>Running in this session</h2>
       <div class="tbl-wrap"><table class="t" style="margin-top:8px"><thead><tr><th scope="col" style="width:40%">Name</th><th scope="col" style="width:30%">Progress</th><th scope="col" style="width:30%">Status</th></tr></thead>
