@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -69,10 +70,34 @@ def _context_class(kind: str, name: str):
     return getattr(mod, name)
 
 
+@lru_cache
+def context_takes_year(kind: str, name: str) -> bool:
+    """Whether an scml context can build the worlds of another ANAC year (most can)."""
+    try:
+        _context_class(kind, name)(n_steps=2, year=2024)
+        return True
+    except TypeError:
+        return False
+
+
+def check_year(spec: dict[str, Any]) -> None:
+    """Raise a ValueError if experiments cannot use this spec's track and year."""
+    from .agents import track_info
+
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
+    t = track_info(kind, year)
+    if t["style"] == "scml2020":
+        raise ValueError(f"Experiments need a OneShot world or a Standard world from 2024 on; SCML {t['year']} Standard uses the older SCML2020 world")
+    if spec.get("context") and year not in (None, 2024) and not context_takes_year(kind, spec["context"]):
+        raise ValueError(f"{spec['context']} only builds SCML 2024 worlds; choose 2024 or another situation")
+
+
 def _context(spec: dict[str, Any], value: Any):
     kind = spec.get("world", "oneshot")
     var = (spec.get("sweep") or {}).get("var")
     overrides = {var: value} if var and value is not None else {}
+    if spec.get("year") is not None and spec.get("year") != 2024:
+        overrides["year"] = int(spec["year"])
     C = _context_class(kind, spec["context"])
     return C(n_steps=int(spec.get("n_steps", 50)), **overrides)
 
@@ -81,7 +106,7 @@ def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list
     """A generated config plus the indices of the factories that will run the tested agent."""
     from .agents import resolve, world_class
 
-    kind = spec.get("world", "oneshot")
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
     var = (spec.get("sweep") or {}).get("var")
     overrides = {var: value} if var and value is not None else {}
     n_steps = int(spec.get("n_steps", 50))
@@ -92,10 +117,10 @@ def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list
         if not idx:
             raise ValueError(f"{spec['context']} did not record where its tested agent sits")
         return config, idx
-    W = world_class(kind)
+    W = world_class(kind, year)
     placement: dict[str, list[str]] = spec.get("placement") or {"0": ["test", "random", "random", "random"], "1": ["random", "random", "random", "random"]}
     levels = sorted(int(k) for k in placement)
-    opponents = [resolve(a, kind) for a in (spec.get("opponents") or [])] or [resolve(spec["baseline"], kind)]
+    opponents = [resolve(a, kind, year) for a in (spec.get("opponents") or [])] or [resolve(spec["baseline"], kind, year)]
     config = W.generate(agent_types=opponents, n_steps=n_steps, n_processes=len(levels), n_agents_per_process=[len(placement[str(l)]) for l in levels], random_agent_types=True, **overrides)
     # factories in config order; profile.input_product is the level
     by_level: dict[int, list[int]] = {}
@@ -114,17 +139,17 @@ def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list
     if not test_idx:
         raise ValueError("Place the tested agent in at least one slot")
     if baseline_idx:
-        config = _replace(config, baseline_idx, spec["baseline"], kind)
+        config = _replace(config, baseline_idx, spec["baseline"], kind, year)
     return config, test_idx
 
 
-def _replace(config: dict[str, Any], indices: list[int], agent: str, kind: str) -> dict[str, Any]:
+def _replace(config: dict[str, Any], indices: list[int], agent: str, kind: str, year: int | None = None) -> dict[str, Any]:
     from negmas.helpers import get_full_type_name
 
     from .agents import resolve, world_class
 
-    W = world_class(kind)
-    t = resolve(agent, kind)
+    W = world_class(kind, year)
+    t = resolve(agent, kind, year)
     old = [config["agent_params"][i]["controller_type"] for i in indices]
     old = [o if isinstance(o, str) else get_full_type_name(o) for o in old]
     return W.replace_agents(config, old, [t] * len(indices), indices=indices)
@@ -179,15 +204,15 @@ def run_job(spec: dict[str, Any], job: dict[str, Any], folder: str | None = None
     from .live import save_world
 
     patches.apply()
-    kind = spec.get("world", "oneshot")
-    W = world_class(kind)
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
+    W = world_class(kind, year)
     random.seed(job["seed"])
     np.random.seed(job["seed"] % (2**32))
     config, idx = _base_config(spec, job["value"])
     config = _adjust_profiles(config, idx, spec.get("profile") or {})
     out: dict[str, Any] = dict(job)
     for role in ("test", "baseline"):
-        cfg = _replace(config, idx, spec[role], kind)
+        cfg = _replace(config, idx, spec[role], kind, year)
         random.seed(job["seed"] + 1)
         np.random.seed((job["seed"] + 1) % (2**32))
         name = f"c{job['cell']}-s{job['seed']}-{role}"

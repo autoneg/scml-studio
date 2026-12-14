@@ -99,7 +99,7 @@ export function TournamentView({ path }) {
         <${Heat} rows=${types} cols=${data.configs} get=${(r, c) => data.by_config[r]?.[c]} /></section>`}
       <section class="card" style="flex:1 1 300px"><h2>Next questions</h2><p class="sub">Each opens a ready-made view.</p>
         <div class="stack" style="gap:8px">
-          ${last && leader && last !== leader && !data.self_play && (!data.year || data.year === 2024) && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/new/experiment', { test: last.full_type || last.type, baseline: leader.full_type || leader.type, world: data.world || 'oneshot' })}>
+          ${last && leader && last !== leader && !data.self_play && !(data.world === 'std' && data.year && data.year < 2024) && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/new/experiment', { test: last.full_type || last.type, baseline: leader.full_type || leader.type, world: data.world || 'oneshot', year: data.year || 2024 })}>
             <b>${shortType(last.type)} against ${shortType(leader.type)}, controlled</b><br /><span class="muted" style="font-size:12px">Identical worlds with only that agent swapped</span></a>`}
           ${worst && html`<a class="card" style="padding:12px;text-decoration:none;color:inherit" href=${href('/world', { path: worst.path })}>
             <b>Replay ${shortType(last.type)}'s worst world</b><br /><span class="muted" style="font-size:12px">Score ${fmt(worst.scores[last.type])} · ${worst.config}</span></a>`}

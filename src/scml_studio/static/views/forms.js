@@ -37,6 +37,7 @@ function useTrack(meta, preset) {
 }
 
 function Badge({ a }) {
+  if (a.failing) return html`<span class="badge bad" title=${'scml-agents marks this agent as failing: ' + a.failing}>known issue</span>`;
   if (a.winner) return html`<span class="badge win" title="Winner of SCML ${a.year} (${a.track})">winner</span>`;
   if (a.finalist) return html`<span class="badge fin" title="Finalist of SCML ${a.year} (${a.track})">finalist</span>`;
   return null;

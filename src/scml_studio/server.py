@@ -23,7 +23,7 @@ from . import __version__
 from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks
 from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
-from .experiments import CONTEXTS, ExperimentRun, experiment_summary
+from .experiments import CONTEXTS, ExperimentRun, context_takes_year, experiment_summary
 from .library import Library, classify
 from .live import LiveWorld, RunSpec, snapshot_world
 from .ufuns import capture, recorded
@@ -139,7 +139,7 @@ def create_app(state: State | None = None) -> FastAPI:
             agents={k: builtin_agents(k) for k in WORLDS},
             default_year=DEFAULT_YEAR,
             tracks=[{k: t[k] for k in ("track", "year", "label", "style", "defaults")} for t in tracks()],
-            contexts={k: [dict(name=n, cls=c) for n, c in v] for k, v in CONTEXTS.items()},
+            contexts={k: [dict(name=n, cls=c, any_year=context_takes_year(k, c)) for n, c in v] for k, v in CONTEXTS.items()},
         )
 
     @app.get("/api/agents")
@@ -360,12 +360,14 @@ def create_app(state: State | None = None) -> FastAPI:
                 raise HTTPException(400, f"Missing the {k} agent")
         # fail fast on bad agent names, before a process is started
         from .agents import resolve
+        from .experiments import check_year
 
         try:
+            check_year(spec)
             for k in ("test", "baseline"):
-                resolve(spec[k], spec.get("world", "oneshot"))
+                resolve(spec[k], spec.get("world", "oneshot"), spec.get("year"))
             for o in spec.get("opponents") or []:
-                resolve(o, spec.get("world", "oneshot"))
+                resolve(o, spec.get("world", "oneshot"), spec.get("year"))
         except Exception as e:
             raise HTTPException(400, str(e)) from e
         x = ExperimentRun.create(spec, st.home / "experiments")

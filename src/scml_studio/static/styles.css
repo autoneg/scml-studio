@@ -142,3 +142,4 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: c
 .badge { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 999px; }
 .badge.win { background: var(--orange-soft); color: #8A3B0A; }
 .badge.fin { background: var(--blue-soft); color: var(--blue-dark); }
+.badge.bad { background: #EFEEE9; color: #3A3E48; }

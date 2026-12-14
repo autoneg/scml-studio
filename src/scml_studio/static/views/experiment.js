@@ -16,6 +16,7 @@ const DEFAULT_OPP = { oneshot: ['GreedyOneShotAgent', 'RandDistOneShotAgent', 'E
 export function ExperimentBuilder({ preset }) {
   const [{ data: meta, error: metaErr }] = useApi(() => api('/api/meta'), []);
   const [world, setWorld] = useState(preset.world || 'oneshot');
+  const [year, setYear] = useState(preset.year ? +preset.year : 2024);
   const [test, setTest] = useState(preset.test || '');
   const [baseline, setBaseline] = useState(preset.baseline || (world === 'std' ? 'GreedyStdAgent' : 'GreedyOneShotAgent'));
   const [context, setContext] = useState(world === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext');
@@ -34,11 +35,16 @@ export function ExperimentBuilder({ preset }) {
   if (!meta) return html`<main class="page"><div class="empty">Loading…</div></main>`;
   const agents = meta.agents[world] || [];
   const contexts = meta.contexts[world] || [];
+  // experiments need OneShot or 2024+ Std worlds (scml contexts and agent swapping do not support the SCML2020-style world)
+  const years = meta.tracks.filter((t) => t.track === world && t.style !== 'scml2020').map((t) => t.year).sort((a, b) => b - a);
+  const ctxOk = (c) => c.any_year || year === 2024;
   const values = sweepVals.split(',').map((s) => s.trim()).filter(Boolean).map((s) => (Number.isNaN(+s) ? s : +s));
   const nCells = sweepVar && values.length ? values.length : 1;
   const nRuns = nCells * seeds * 2;
   const changeWorld = (w) => {
-    setWorld(w); setOpponents(DEFAULT_OPP[w]); setContext(w === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext');
+    setWorld(w); setOpponents(DEFAULT_OPP[w]);
+    const ys = meta.tracks.filter((t) => t.track === w && t.style !== 'scml2020').map((t) => t.year);
+    if (!ys.includes(year)) setYear(ys.includes(2024) ? 2024 : Math.max(...ys)); setContext(w === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext');
     setBaseline(w === 'std' ? 'GreedyStdAgent' : 'GreedyOneShotAgent');
   };
   const cycle = (l, i) => { const s = slots.map((r) => r.slice()); s[l][i] = ROLES[(ROLES.indexOf(s[l][i]) + 1) % 3]; setSlots(s); };
@@ -48,7 +54,7 @@ export function ExperimentBuilder({ preset }) {
     e.preventDefault();
     setErr(null); setBusy(true);
     const spec = {
-      world, test: test.trim(), baseline: baseline.trim(), n_steps: +steps, seeds: +seeds,
+      world, year, test: test.trim(), baseline: baseline.trim(), n_steps: +steps, seeds: +seeds,
       context: context || null,
       placement: context ? null : Object.fromEntries(slots.map((r, l) => [String(l), r])),
       opponents: context ? null : opponents,
@@ -74,7 +80,9 @@ export function ExperimentBuilder({ preset }) {
       <section class="stack" style="flex:1 1 340px;min-width:0">
         <div class="card stack" style="gap:10px"><h2>1 · Agent under test</h2>
           <label class="field"><span>World</span><select class="input" onChange=${(e) => changeWorld(e.target.value)}>
-            ${meta.worlds.map((w) => html`<option value=${w} selected=${w === world}>${w === 'oneshot' ? 'OneShot (SCML 2024)' : 'Standard (SCML 2024)'}</option>`)}</select></label>
+            ${meta.worlds.map((w) => html`<option value=${w} selected=${w === world}>${w === 'oneshot' ? 'OneShot' : 'Standard'}</option>`)}</select></label>
+          <label class="field"><span>SCML year</span><select class="input" onChange=${(e) => { const y = +e.target.value; setYear(y); if (context && !(y === 2024 || contexts.find((c) => c.cls === context)?.any_year)) setContext(''); }}>
+            ${years.map((y) => html`<option value=${y} selected=${y === year}>${y}</option>`)}</select></label>
           <label class="field"><span>Agent: a built-in name or an import path like mypkg.MyAgent</span>
             <input class="input mono" list="agent-list" value=${test} onInput=${(e) => setTest(e.target.value)} placeholder="mypkg.MyAgent" required /></label>
           <label class="field"><span>Baseline to compare against</span>
@@ -82,8 +90,8 @@ export function ExperimentBuilder({ preset }) {
         </div>
         <div class="card"><h2>2 · Situation</h2><p class="sub">Presets are scml contexts: they decide the market around the agent and where it sits.</p>
           <div class="stack" style="gap:8px">
-            ${contexts.map((c) => html`<button type="button" class=${'toggle' + (context === c.cls ? ' on' : '')} aria-pressed=${context === c.cls} onClick=${() => setContext(c.cls)}>
-              <div style="font-weight:600">${c.name}</div><div class="mono muted" style="font-size:11px">${c.cls}</div></button>`)}
+            ${contexts.map((c) => html`<button type="button" class=${'toggle' + (context === c.cls ? ' on' : '')} aria-pressed=${context === c.cls} disabled=${!ctxOk(c)} title=${ctxOk(c) ? '' : 'This scml context only builds SCML 2024 worlds'} onClick=${() => setContext(c.cls)}>
+              <div style="font-weight:600">${c.name}${!ctxOk(c) ? html` <span class="muted" style="font-weight:400;font-size:12px">· SCML 2024 only</span>` : ''}</div><div class="mono muted" style="font-size:11px">${c.cls}</div></button>`)}
             <button type="button" class=${'toggle' + (!context ? ' on' : '')} aria-pressed=${!context} onClick=${() => setContext('')}>
               <div style="font-weight:600">Custom placement</div><div class="muted" style="font-size:11px">Choose the slots and opponents yourself</div></button>
           </div></div>
@@ -163,7 +171,7 @@ export function ExperimentView({ path }) {
         <p class="muted" style="margin:2px 0 0">${s.context || 'Custom placement'} · ${s.n_steps} steps · ${s.seeds} seeds${sweepName ? ` · sweep ${sweepName}` : ''}${s.profile && Object.keys(s.profile).length ? ' · profile ' + Object.entries(s.profile).map(([k, v]) => `${k} ×${v}`).join(', ') : ''}</p></div>
       <${StatusChip} status=${data.run.status} /><span class="mono muted" style="font-size:13px">${data.n_done} / ${data.n_jobs} pairs</span>
       ${data.run.status !== 'finished' && html`<button class=${'btn' + (running ? '' : ' primary')} disabled=${busy} onClick=${() => control(running ? 'stop' : 'start')}>${running ? 'Stop' : (data.n_done ? 'Continue' : 'Start')}</button>`}
-      <a class="btn" style="text-decoration:none" href=${href('/new/experiment', { test: s.test, baseline: s.baseline, world: s.world })}>New variant</a>
+      <a class="btn" style="text-decoration:none" href=${href('/new/experiment', { test: s.test, baseline: s.baseline, world: s.world, year: s.year ?? 2024 })}>New variant</a>
     </section>
     ${data.run.error && html`<div class="error">${data.run.error}</div>`}
     <div class="row">

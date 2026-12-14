@@ -95,6 +95,13 @@ def test_self_play_tournament_of_another_year(tmp_path: Path):
     s = tournament_summary(t.folder)
     assert s["year"] == year and s["self_play"] and s["world"] == "oneshot"
     assert len(s["leaderboard"]) == 1 and "Greedy" in s["leaderboard"][0]["type"]
+    stage = Path(s["stage"])
+    import pandas as pd
+
+    raw = pd.read_csv(stage / "scores.csv")
+    n_worlds = raw["world"].nunique()
+    assert s["leaderboard"][0]["n"] == n_worlds, "one score per world"
+    assert s["leaderboard"][0]["mean"] == pytest.approx((raw.groupby("world")["score"].first() / raw.groupby("world").size()).mean())
 
 
 def test_catalog_filtering():
@@ -153,3 +160,31 @@ def test_api_world_with_year_and_self_play_validation(client):
     assert r.status_code == 400
     r = client.post("/api/tournaments", json=dict(world="oneshot", year=1999, competitors=["GreedyOneShotAgent", "RandDistOneShotAgent"]))
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize("track,test,baseline,context", [
+    ("oneshot", "EqualDistOneShotAgent", "GreedyOneShotAgent", "StrongSupplierContext"),
+    ("oneshot", "EqualDistOneShotAgent", "GreedyOneShotAgent", None),
+    ("std", "RandomStdAgent", "GreedyStdAgent", "StrongSupplierStdContext"),
+    ("std", "RandomStdAgent", "GreedyStdAgent", None),
+])
+def test_experiment_in_another_year(track, test, baseline, context):
+    from scml_studio.experiments import make_jobs, run_job
+
+    year = _other_year(track)
+    spec = dict(world=track, year=year, test=test, baseline=baseline, context=context, n_steps=5, seeds=1,
+                opponents=None if context else [baseline], placement=None if context else {"0": ["test", "random"], "1": ["random", "random"]})
+    r = run_job(spec, make_jobs(spec)[0], None)
+    assert r["test_agents"] and r["diff"] == pytest.approx(r["test_score"] - r["baseline_score"])
+
+
+def test_experiment_years_that_cannot_work_are_explained():
+    from scml_studio.experiments import check_year
+
+    old = [t for t in tracks() if t["style"] == "scml2020"]
+    if old:
+        with pytest.raises(ValueError, match="SCML2020"):
+            check_year(dict(world="std", year=old[-1]["year"]))
+    with pytest.raises(ValueError, match="2024"):
+        check_year(dict(world="oneshot", year=_other_year("oneshot"), context="MonopolicContext"))
+    check_year(dict(world="oneshot", year=_other_year("oneshot"), context="StrongSupplierContext"))

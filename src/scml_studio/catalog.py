@@ -26,6 +26,8 @@ from typing import Any
 
 __all__ = ["AgentCatalog", "build", "compatible", "installed_version"]
 
+CACHE_SCHEMA = 2  # bump when the fields of an entry change, so older caches are rebuilt
+
 
 def installed_version() -> str | None:
     from importlib.metadata import PackageNotFoundError, version
@@ -64,6 +66,7 @@ def build() -> dict[str, Any]:
 
     agents: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
+    failing: dict[str, str] = dict(getattr(sys.modules["scml_agents.agents"], "FAILING_AGENTS", {}) or {})
     versions: list[int | str] = list(range(2019, 2040)) + ["contrib"]
     for v in versions:
         for track in ("oneshot", "std"):
@@ -106,6 +109,7 @@ def build() -> dict[str, Any]:
                         std_agent=bool(isinstance(cls, type) and issubclass(cls, StdAgent)),
                         winner=path in flags["winners_only"],
                         finalist=path in flags["finalists_only"] or path in flags["winners_only"],
+                        failing=failing.get(path),  # scml-agents' own note on agents that fail with current dependencies
                     )
                 )
     return dict(version=installed_version(), agents=agents, errors=errors)
@@ -133,7 +137,7 @@ class AgentCatalog:
 
     @property
     def path(self) -> Path:
-        return self.cache_dir / f"scml-agents-{self.version}.json"
+        return self.cache_dir / f"scml-agents-{self.version}-{CACHE_SCHEMA}.json"
 
     def status(self) -> str:
         """missing | loading | ready | error (and starts building when needed)."""

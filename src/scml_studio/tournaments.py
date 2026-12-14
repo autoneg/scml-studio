@@ -140,6 +140,12 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
     kind = spec.get("world") or ("std" if any(".std." in v or ".scml2020." in v for v in full.values()) else "oneshot")
     name_col = "agent_name" if "agent_name" in s.columns else "agent_id"
     s["level"] = s[name_col].astype(str).str.extract(r"@(\d+)$")[0]
+    if spec.get("self_play"):
+        # scml's score calculators are consolidated: each competitor row holds the *sum* over all
+        # factories of its type that compete in the world. Self-play enters the agent twice, so keep
+        # one row per world with the mean of those factories (their levels differ, so drop the level).
+        n = s.groupby(["world", "type"])["score"].transform("size")
+        s = s.assign(score=s["score"] / n).drop_duplicates(subset=["world", "type"]).assign(level=None)
     s["config"] = s["world"].astype(str).str.split("_").str[0]
     configs = sorted(s["config"].unique())
     cfg_label = {c: f"Config {i + 1}" for i, c in enumerate(configs)}
