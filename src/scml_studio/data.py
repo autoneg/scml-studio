@@ -164,6 +164,9 @@ class WorldData:
         edges: dict[str, list[int]] = {}
         exo_in: dict[str, list[int]] = {aid: [0] * T for aid in ids}
         exo_out: dict[str, list[int]] = {aid: [0] * T for aid in ids}
+        # value (quantity x unit price) of the exogenous contracts, same keys and steps
+        exo_in_value: dict[str, list[float]] = {aid: [0.0] * T for aid in ids}
+        exo_out_value: dict[str, list[float]] = {aid: [0.0] * T for aid in ids}
         prices: dict[str, list[float | None]] = {}
         c = self.contracts
         if len(c) and T:
@@ -178,14 +181,17 @@ class WorldData:
                     continue
                 t = int(t)
                 q = int(_num(getattr(row, "quantity", 0)) or 0)
+                p = _num(getattr(row, "unit_price", None))
+                v = q * p if p is not None else 0.0
                 if is_system_agent(s) and b in exo_in:
                     exo_in[b][t] += q
+                    exo_in_value[b][t] += v
                 elif is_system_agent(b) and s in exo_out:
                     exo_out[s][t] += q
+                    exo_out_value[s][t] += v
                 elif not is_system_agent(s) and not is_system_agent(b):
                     k = f"{s}|{b}"
                     edges.setdefault(k, [0] * T)[t] += q
-                    p = _num(getattr(row, "unit_price", None))
                     if p is not None:
                         prices.setdefault(k, [None] * T)[t] = p
         return dict(
@@ -201,6 +207,8 @@ class WorldData:
             prices=prices,
             exo_in=exo_in,
             exo_out=exo_out,
+            exo_in_value={k: [round(x, 2) for x in v] for k, v in exo_in_value.items()},
+            exo_out_value={k: [round(x, 2) for x in v] for k, v in exo_out_value.items()},
             n_negotiations=int(len(self.negotiations)),
             focus=self.focus,
             scores={k: _num(v) for k, v in self.scores.items()},

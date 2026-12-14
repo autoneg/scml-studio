@@ -112,3 +112,15 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: c
   .top, .runbar, main.page { padding-left: 14px; padding-right: 14px; }
   .crumb { display: none; }
 }
+
+/* exogenous contract value (world view side panel and negotiation window) */
+.exo-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.exo-sides { border: 1px solid #F0EFEA; border-radius: 8px; padding: 8px 10px; }
+.exo-grid { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; align-items: center; font-size: 12px; }
+.exo-h { font-size: 11px; color: var(--muted); }
+.exo-who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.exo-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.exo-cell > span { white-space: nowrap; }
+.exo-track { flex: 1 1 60px; min-width: 30px; height: 6px; background: #F0EFEA; border-radius: 3px; overflow: hidden; }
+.exo-bar { height: 100%; border-radius: 3px; }
+.exo-none { grid-column: span 2; font-size: 12px; }

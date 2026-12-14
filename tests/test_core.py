@@ -142,3 +142,32 @@ def test_tournament_stop_and_resume_keeps_every_world(tmp_path: Path):
     assert len(set(counts.values())) == 1, f"every type plays the same number of worlds: {counts}"
     assert len(s["worlds"]) == st["n_expected"], "every world is listed under its own name"
     assert all(w["path"] for w in s["worlds"])
+
+
+@pytest.mark.parametrize(
+    "world,agents,procs",
+    [("oneshot", AGENTS, 2), ("std", ["GreedyStdAgent", "RandomStdAgent"], 3)],
+)
+def test_summary_has_exogenous_values(runs: Path, world: str, agents: list[str], procs: int):
+    """Exogenous value per side = quantity x unit price; std middle levels get none."""
+    lw = LiveWorld.create(RunSpec(world=world, agents=agents, n_steps=6, n_processes=procs, seed=3), runs)
+    lw.step(4)
+    d = lw.snapshot()
+    s = d.summary()
+    for k in ("exo_in", "exo_out"):
+        assert set(s[f"{k}_value"]) == set(s[k])
+        for aid, qs in s[k].items():
+            vs = s[f"{k}_value"][aid]
+            assert len(vs) == len(qs) == 4
+            assert all((q > 0) == (v > 0) for q, v in zip(qs, vs))
+    assert sum(map(sum, s["exo_in_value"].values())) > 0
+    assert sum(map(sum, s["exo_out_value"].values())) > 0
+    # values match the contracts table
+    c = d.contracts
+    supply = c[c.seller.astype(str).str.startswith("SELLER")]
+    expected = (supply.quantity * supply.unit_price).sum()
+    assert sum(map(sum, s["exo_in_value"].values())) == pytest.approx(expected)
+    if procs > 2:
+        middle = [a["id"] for a in s["agents"] if a.get("level") == 1]
+        assert middle
+        assert all(not any(s["exo_in_value"][m]) and not any(s["exo_out_value"][m]) for m in middle)
