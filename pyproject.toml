@@ -26,6 +26,7 @@ dependencies = [
     "cloudpickle>=3.0",
     "scipy>=1.11",
     "typer>=0.12",
+    "scml-agents>=0.6.0",
 ]
 
 [project.scripts]
