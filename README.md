@@ -1,0 +1,65 @@
+# scml-studio
+
+Watch, run and experiment with [SCML](https://github.com/yasserfarouk/scml) worlds and tournaments in your browser.
+
+```bash
+pip install scml-studio
+scml-studio
+```
+
+That opens the library: your scml tournaments, saved worlds, and everything run in scml-studio, with nothing to compile first. A folder is read when you open it.
+
+## What you can do
+
+- **See what happens in a world.** A production graph shows who trades with whom at each step, with line widths for quantities, circle sizes for scores and rings for shortfalls. Next to it, plain-language insights say who leads, who struggles and why, and how negotiations and prices move. Click a factory to see its score, balance, contracts and every negotiation, with the full offer trace.
+- **Run a world and control it.** Play, pause, step, change the speed, save checkpoints and fork a copy from any step. Checkpoints are saved at step 0, every 10 steps and whenever you pause, so you can stop the server and continue later. A resumed world reproduces an uninterrupted run exactly; this is tested for OneShot and Std worlds, with built-in agents, running one at a time. Worlds playing at the same moment share Python's random generator, so they do not reproduce exactly. A fork replays up to the step you chose, then draws new random numbers, so it takes its own path from there.
+- **Run tournaments you can stop.** ANAC 2024 OneShot or Std tournaments run in the background with a live leaderboard. Stop them any time and resume where they stopped.
+- **Read tournament results.** Next to the mean score, the leaderboard says whether a gap is real: it runs a Welch t-test against the leader. It also breaks scores down by position in the chain and by world configuration, and links to every world.
+- **Run controlled experiments.** Put an agent in a chosen situation, either through an scml context (strong supplier, weak consumer, monopoly…) or a placement you choose per level. Adjust its profile (exogenous quantity and price, penalties, costs), optionally sweep a world parameter, and compare it with a baseline. The baseline runs on identical worlds, so each difference is a paired measurement with a 95% interval. Every world behind every number can be opened.
+
+## Command line
+
+```bash
+scml-studio                     # the library
+scml-studio open PATH           # a world, tournament or experiment folder
+scml-studio run --world oneshot --agents GreedyOneShotAgent,RandDistOneShotAgent --steps 50
+scml-studio --port 9000 --no-browser
+```
+
+Agents are given by built-in name (`GreedyOneShotAgent`) or by import path (`mypkg.agents.MyAgent`). The folder you start scml-studio from is added to the import path, also for tournament and experiment workers. So `mymod.MyAgent` works when `mymod.py` is in that folder. Installed packages work from anywhere.
+
+## From Python
+
+```python
+from scml_studio import watch, save_world
+
+world = SCML2024OneShotWorld(**SCML2024OneShotWorld.generate(agent_types=[...], n_steps=50))
+watch(world)          # opens the page; it follows along as you step
+while world.step():
+    ...
+save_world(world, "my-run")   # then: scml-studio open my-run
+```
+
+scml writes full logs (stats, contracts, negotiations) only for worlds run inside a tournament. A world you run on your own shows up in scml-studio only if you `watch` it or save it with `save_world`.
+
+## Where things are stored
+
+Runs, tournaments and experiments started here live in `~/.scml-studio` (set `SCML_STUDIO_HOME` to move it). The library also lists `~/negmas/tournaments` and `~/negmas/logs`, plus any folder you open. Every world folder uses the same files scml tournaments write (`stats`, `contracts`, `negotiations` as Parquet, `info.json`), plus `studio.json` and `checkpoints/`.
+
+The server listens on 127.0.0.1 only: it runs agent code and loads checkpoints, so do not expose it to a network.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run scml-studio --no-browser
+```
+
+The frontend is plain ES modules with Preact and htm (vendored, about 13 KB) in `src/scml_studio/static`. There is no build step: edit and reload.
+
+## Notes
+
+- Not yet published on PyPI: until then, install from this folder with `pip install .` or `uv tool install .`.
+- Loading a checkpointed world needs a one-line fix to negmas' `Adapter.__getattr__`, which otherwise recurses while unpickling. scml-studio applies it at import time (`scml_studio/patches.py`) until it is fixed upstream.
+- Experiments use the SCML 2024 worlds and the contexts in `scml.oneshot.context` and `scml.std.context`.

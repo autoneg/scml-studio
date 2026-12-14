@@ -1,0 +1,297 @@
+"""Reading tournament folders and running tournaments that can be stopped and resumed.
+
+A tournament is run in a separate process (`python -m scml_studio.tournaments
+<spec.json>`). It is created once with scml's `anac2024_*(configs_only=True)`, then
+run with negmas' `run_tournament`, which skips worlds whose results already exist.
+Stopping kills the process; starting again continues where it stopped.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .agents import child_env
+from .data import is_world_folder, read_table, short_type
+
+__all__ = ["find_stage", "is_tournament_folder", "tournament_summary", "TournamentRun", "world_folders"]
+
+
+# ---------------------------------------------------------------------------
+# reading
+# ---------------------------------------------------------------------------
+
+
+def _is_stage(p: Path) -> bool:
+    return (p / "assigned_configs.json").exists() or (p / "scores.csv").exists() or (p / "base_configs.json").exists()
+
+
+def find_stage(folder: Path) -> Path | None:
+    """The folder holding a tournament's configs and scores (it may be a child)."""
+    folder = Path(folder)
+    if _is_stage(folder):
+        return folder
+    try:
+        kids = sorted((c for c in folder.iterdir() if c.is_dir()), key=lambda c: c.name)
+    except OSError:
+        return None
+    for c in kids:
+        if _is_stage(c):
+            return c
+    return None
+
+
+def is_tournament_folder(folder: Path) -> bool:
+    return find_stage(folder) is not None
+
+
+def world_folders(stage: Path) -> dict[str, Path]:
+    """world name -> folder holding its logs (looked up two levels deep)."""
+    out: dict[str, Path] = {}
+    for c in stage.iterdir():
+        if not c.is_dir() or c.name in ("configs", "attempts"):
+            continue
+        if is_world_folder(c):
+            out[c.name] = c
+            continue
+        try:
+            for g in c.iterdir():
+                if g.is_dir() and is_world_folder(g):
+                    out[g.name] = g
+        except OSError:
+            pass
+    return out
+
+
+def _expected_worlds(stage: Path) -> int | None:
+    p = stage / "assigned_configs.json"
+    if not p.exists():
+        return None
+    try:
+        with open(p) as f:
+            d = json.load(f)
+        return len(d)
+    except Exception:
+        return None
+
+
+def _scores_from_worlds(stage: Path) -> pd.DataFrame:
+    """For running tournaments, before scores.csv exists: read each finished world's results."""
+    rows = []
+    for res in stage.glob("*/results.json"):
+        try:
+            with open(res) as f:
+                r = json.load(f)
+        except Exception:
+            continue
+        sc = r.get("scores")
+        if isinstance(sc, list):
+            for x in sc:
+                if isinstance(x, dict):
+                    rows.append(x)
+        elif isinstance(sc, dict):
+            try:
+                rows.extend(pd.DataFrame(sc).to_dict("records"))
+            except Exception:
+                pass
+    return pd.DataFrame(rows)
+
+
+def _welch_p(a: np.ndarray, b: np.ndarray) -> float | None:
+    if len(a) < 2 or len(b) < 2:
+        return None
+    from scipy.stats import ttest_ind
+
+    p = float(ttest_ind(a, b, equal_var=False).pvalue)
+    return None if np.isnan(p) else p
+
+
+def tournament_summary(folder: Path | str) -> dict[str, Any]:
+    folder = Path(folder)
+    stage = find_stage(folder)
+    if stage is None:
+        raise FileNotFoundError(f"{folder} is not a tournament folder")
+    scores = read_table(stage, "scores")
+    complete = scores is not None and len(scores) > 0
+    if not complete:
+        scores = _scores_from_worlds(stage)
+    worlds = world_folders(stage)
+    expected = _expected_worlds(stage)
+    if scores is None or not len(scores) or "score" not in scores.columns:
+        return dict(name=folder.name, path=str(folder), stage=str(stage), complete=False, n_done=len(worlds), n_expected=expected, leaderboard=[], points={}, by_level={}, by_config={}, configs=[], worlds=[])
+    s = scores.copy()
+    if "base_stats_folder" in s.columns:
+        # worlds run after a resume are recorded under the stage's name: recover the world's own
+        bad = ~s["world"].astype(str).isin(worlds.keys()) & s["base_stats_folder"].notna()
+        s.loc[bad, "world"] = s.loc[bad, "base_stats_folder"].map(lambda p: Path(str(p)).name)
+    s["type"] = s["agent_type"].map(short_type)
+    # the controller class, without negmas' adapter prefix, so it can be resolved again
+    full = {short_type(t): str(t).split(":")[-1] for t in s["agent_type"].unique()}
+    kind = "std" if any(".std." in v for v in full.values()) else "oneshot"
+    name_col = "agent_name" if "agent_name" in s.columns else "agent_id"
+    s["level"] = s[name_col].astype(str).str.extract(r"@(\d+)$")[0]
+    s["config"] = s["world"].astype(str).str.split("_").str[0]
+    configs = sorted(s["config"].unique())
+    cfg_label = {c: f"Config {i + 1}" for i, c in enumerate(configs)}
+
+    g = s.groupby("type")["score"]
+    board = pd.DataFrame(dict(mean=g.mean(), median=g.median(), std=g.std(), min=g.min(), max=g.max(), n=g.count())).sort_values("mean", ascending=False)
+    leader = board.index[0]
+    lead_pts = s.loc[s["type"] == leader, "score"].to_numpy()
+    leaderboard = []
+    for t, r in board.iterrows():
+        p = None if t == leader else _welch_p(lead_pts, s.loc[s["type"] == t, "score"].to_numpy())
+        leaderboard.append(dict(type=t, full_type=full.get(t, t), mean=r["mean"], median=r["median"], std=None if pd.isna(r["std"]) else r["std"], min=r["min"], max=r["max"], n=int(r["n"]), p_vs_leader=p))
+
+    by_level = s.dropna(subset=["level"]).groupby(["type", "level"])["score"].mean().unstack()
+    by_cfg = s.groupby(["type", "config"])["score"].mean().unstack()
+    per_world = s.groupby(["world", "type"])["score"].mean().unstack()
+    wl = []
+    for w, row in per_world.iterrows():
+        folder_ = worlds.get(str(w))
+        wl.append(dict(world=str(w), config=cfg_label.get(str(w).split("_")[0], "?"), path=str(folder_) if folder_ else None, scores={k: (None if pd.isna(v) else float(v)) for k, v in row.items()}))
+    return dict(
+        name=folder.name if folder != stage else stage.name,
+        path=str(folder),
+        stage=str(stage),
+        world=kind,
+        complete=complete,
+        n_done=len(list(stage.glob("*/results.json"))) or len(worlds),
+        n_expected=expected,
+        leaderboard=leaderboard,
+        points={t: sorted(float(v) for v in vals) for t, vals in g},
+        by_level={t: {f"Level {lv}": float(v) for lv, v in row.items() if not pd.isna(v)} for t, row in by_level.iterrows()},
+        by_config={t: {cfg_label[c]: float(v) for c, v in row.items() if not pd.isna(v)} for t, row in by_cfg.iterrows()},
+        configs=[cfg_label[c] for c in configs],
+        worlds=wl,
+    )
+
+
+# ---------------------------------------------------------------------------
+# running
+# ---------------------------------------------------------------------------
+
+GENERATORS = {
+    "oneshot": ("anac2024_oneshot", "anac2024_oneshot_world_generator", "balance_calculator_oneshot"),
+    "std": ("anac2024_std", "anac2024_std_world_generator", "balance_calculator_std"),
+}
+
+
+class TournamentRun:
+    """A tournament running in its own process, observed through its folder."""
+
+    def __init__(self, folder: Path, spec: dict[str, Any]):
+        self.folder = Path(folder)
+        self.spec = spec
+        self.id = self.folder.name
+        self.proc: subprocess.Popen | None = None
+
+    @classmethod
+    def create(cls, spec: dict[str, Any], tournaments_dir: Path) -> "TournamentRun":
+        name = spec.get("name") or f"t-{time.strftime('%Y%m%d-%H%M%S')}"
+        folder = tournaments_dir / name
+        folder.mkdir(parents=True, exist_ok=False)
+        spec = dict(spec, name=name)
+        with open(folder / "studio-tournament.json", "w") as f:
+            json.dump(spec, f, indent=1)
+        return cls(folder, spec)
+
+    @classmethod
+    def load(cls, folder: Path) -> "TournamentRun":
+        with open(folder / "studio-tournament.json") as f:
+            return cls(folder, json.load(f))
+
+    @property
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._drop_unfinished_worlds()
+        log = open(self.folder / "studio-run.log", "a")
+        self.proc = subprocess.Popen([sys.executable, "-m", "scml_studio.tournaments", str(self.folder)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=child_env())
+
+    def _drop_unfinished_worlds(self) -> None:
+        """A world killed mid-run leaves a folder without results.json, and negmas then
+        skips it on resume. Remove such folders (only in tournaments we created) so they run again."""
+        import shutil
+
+        stage = find_stage(self.folder)
+        if stage is None:
+            return
+        for c in stage.iterdir():
+            if c.is_dir() and c.name not in ("configs", "attempts") and not (c / "results.json").exists():
+                shutil.rmtree(c, ignore_errors=True)
+
+    def stop(self) -> None:
+        if self.running:
+            assert self.proc is not None
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+
+    def state(self) -> dict[str, Any]:
+        stage = find_stage(self.folder)
+        done = len(list(stage.glob("*/results.json"))) if stage else 0
+        expected = _expected_worlds(stage) if stage else None
+        finished = bool(stage and (stage / "scores.csv").exists())
+        status = "running" if self.running else ("finished" if finished else ("stopped" if stage else "new"))
+        return dict(id=self.id, name=self.spec.get("name"), status=status, n_done=done, n_expected=expected, spec=self.spec, path=str(self.folder))
+
+
+def _worker(folder: Path) -> None:
+    """Runs inside the child process."""
+    from negmas.helpers import get_class
+    from negmas.tournaments import evaluate_tournament, run_tournament
+    import scml.utils as su
+
+    with open(folder / "studio-tournament.json") as f:
+        spec = json.load(f)
+    kind = spec.get("world", "oneshot")
+    fn, gen, calc = GENERATORS[kind]
+    stage = find_stage(folder)
+    if stage is None:
+        competitors = [get_class(c) if "." in c else c for c in spec["competitors"]]
+        from .agents import resolve
+
+        competitors = [resolve(c, kind) if isinstance(c, str) else c for c in competitors]
+        path = getattr(su, fn)(
+            competitors=competitors,
+            n_configs=int(spec.get("n_configs", 2)),
+            n_runs_per_world=int(spec.get("n_runs_per_world", 1)),
+            n_steps=int(spec.get("n_steps", 20)),
+            tournament_path=str(folder),
+            name="t",
+            configs_only=True,
+            compact=True,
+        )
+        stage = Path(path)
+        if stage.name == "configs":  # configs_only returns the configs folder inside the stage
+            stage = stage.parent
+        print("created", stage, flush=True)
+    run_tournament(stage, world_generator=getattr(su, gen), score_calculator=getattr(su, calc), parallelism=spec.get("parallelism", "parallel"), compact=True, print_exceptions=True)
+    print("ran", flush=True)
+    evaluate_tournament(stage, recursive=True, metric="mean")
+    print("evaluated", flush=True)
+
+
+if __name__ == "__main__":
+    from . import patches
+
+    patches.apply()
+    _worker(Path(sys.argv[1]))
