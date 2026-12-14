@@ -240,7 +240,13 @@ class WorldData:
             )
         return out
 
-    def negotiation(self, nid: str) -> dict[str, Any] | None:
+    def negotiation(self, nid: str, utilities: bool = True) -> dict[str, Any] | None:
+        """One negotiation with its offer trace.
+
+        With `utilities`, and when both partners' ufuns were recorded for its step, every
+        trace entry also carries `u_seller`/`u_buyer` and the payload a `utility` dict
+        (reserved values and the agreement's utilities); otherwise `utility_note` says why not.
+        """
         n = self.negotiations
         if not len(n) or "id" not in n.columns:
             return None
@@ -269,7 +275,7 @@ class WorldData:
                         trace.append(dict(round=i, by=str(who), offer=_offer(o)))
                 trace.sort(key=lambda x: (x["round"], x["by"]))
         issues = _literal(r.get("issues"))
-        return dict(
+        out = dict(
             id=nid,
             step=_num(r.get("sim_step")),
             buyer=str(r.get("buyer", "")),
@@ -284,12 +290,30 @@ class WorldData:
             agreement_tuple=_tuple(r.get("agreement")),
             has_utility=_num(r.get("sim_step")) is not None and int(_num(r.get("sim_step")) or 0) in self.ufuns,
         )
+        if utilities:
+            self._add_utilities(out)
+        return out
+
+    def _add_utilities(self, n: dict[str, Any]) -> None:
+        from .ufuns import trace_utilities
+
+        at = self.ufuns.get(int(n["step"])) if n["step"] is not None else None
+        if not at:
+            n["utility_note"] = "Utility functions were not recorded for this world (only worlds run in scml-studio record them)."
+            return
+        try:
+            n["utility"] = trace_utilities(n, at, n["trace"])
+        except Exception as e:  # missing partner, odd offers: the trace stays usable without utilities
+            for t in n["trace"]:
+                t.pop("u_seller", None)
+                t.pop("u_buyer", None)
+            n["utility_note"] = str(e) if isinstance(e, LookupError) else f"Could not compute utilities: {e}"
 
     def utility_figure(self, nid: str) -> dict[str, Any]:
         """The negotiation in its partners' utility space (a plotly figure, as JSON)."""
         from .ufuns import utility_figure
 
-        n = self.negotiation(nid)
+        n = self.negotiation(nid, utilities=False)
         if n is None:
             raise KeyError(nid)
         step = n["step"]

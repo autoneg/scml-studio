@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-__all__ = ["capture", "record_step", "recorded", "save_ufuns", "load_ufuns", "rebuild", "utility_figure", "UFUNS_FILE"]
+__all__ = ["capture", "record_step", "recorded", "save_ufuns", "load_ufuns", "rebuild", "offer_utility", "reserved_utility", "trace_utilities", "utility_figure", "UFUNS_FILE"]
 
 UFUNS_FILE = "ufuns.json.gz"
 _ATTR = "_studio_ufuns"  # where the record lives on the world object (so checkpoints keep it)
@@ -115,6 +115,52 @@ def rebuild(params: dict[str, Any]):
     return OneShotUFun(**kw)
 
 
+# ---- utilities of offers -------------------------------------------------------
+def offer_utility(base, offer: Any, is_seller: bool) -> float:
+    """Profit of the agent with ufun `base` if `offer` were its only contract of the day."""
+    return float(base.from_offers((tuple(int(x) for x in offer),), (is_seller,), ignore_signed_contracts=True))
+
+
+def reserved_utility(base) -> float:
+    """Profit with no contract at all that day (nan when it cannot be computed)."""
+    try:
+        return float(base.from_offers((), (), ignore_signed_contracts=True))
+    except Exception:
+        return float("nan")
+
+
+def _finite(x: float) -> float | None:
+    return x if math.isfinite(x) else None
+
+
+def trace_utilities(neg: dict[str, Any], ufuns_at_step: dict[str, dict[str, Any]], trace: list[dict[str, Any]]) -> dict[str, Any]:
+    """Annotate `trace` entries in place with `u_seller`/`u_buyer`; return reserved values and the agreement's utilities.
+
+    Rebuilds each partner's ufun once. Raises LookupError when a partner's ufun was not recorded.
+    """
+    seller, buyer = str(neg["seller"]), str(neg["buyer"])
+    missing = [a for a in (seller, buyer) if a not in ufuns_at_step]
+    if missing:
+        raise LookupError(f"No utility function recorded for {', '.join(missing)} at this step")
+    us, ub = rebuild(ufuns_at_step[seller]), rebuild(ufuns_at_step[buyer])
+
+    def both(offer):
+        try:
+            return _finite(offer_utility(us, offer, True)), _finite(offer_utility(ub, offer, False))
+        except Exception:
+            return None, None
+
+    for t in trace:
+        if t.get("offer") and all(v is not None for v in t["offer"]):
+            t["u_seller"], t["u_buyer"] = both(t["offer"])
+    agreement = neg.get("agreement_tuple")
+    a_s, a_b = both(agreement) if agreement else (None, None)
+    return dict(
+        seller=dict(id=seller, reserved=_finite(reserved_utility(us)), agreement=a_s),
+        buyer=dict(id=buyer, reserved=_finite(reserved_utility(ub)), agreement=a_b),
+    )
+
+
 # ---- plotting ----------------------------------------------------------------
 def _issues(spec: Any):
     """negmas issues from the saved strings, e.g. 'quantity: (1, 10)'."""
@@ -136,12 +182,9 @@ def _offer_ufun(base, is_seller: bool, outcome_space):
         def eval(self, offer):
             if offer is None:
                 return self.reserved_value
-            return float(base.from_offers((tuple(int(x) for x in offer),), (is_seller,), ignore_signed_contracts=True))
+            return offer_utility(base, offer, is_seller)
 
-    try:
-        rv = float(base.from_offers((), (), ignore_signed_contracts=True))
-    except Exception:
-        rv = float("nan")
+    rv = reserved_utility(base)
     return OfferUtility(outcome_space=outcome_space, reserved_value=rv if math.isfinite(rv) else 0.0)
 
 

@@ -406,6 +406,23 @@ function NegotiationModal({ id, path, liveId, data, onClose }) {
   const rounds = n ? Math.max(0, ...n.trace.map((x) => x.round ?? 0)) + 1 : 0;
   const seriesFor = (k) => who.map((w, i) => ({ name: w, color: PALETTE[i % PALETTE.length], values: [...Array(rounds).keys()].map((r) => { const o = n.trace.find((x) => x.by === w && x.round === r); return o && o.offer ? o.offer[k] : null; }) }));
   const [view, setView] = useState('offers');
+  // utilities of every offer to both partners (absent when the world did not record ufuns)
+  const u = n?.utility || null;
+  const sides = ['seller', 'buyer'];
+  const colorOf = (a) => { const i = who.indexOf(a); return PALETTE[(i < 0 ? who.length : i) % PALETTE.length]; };
+  const fmtU = (v) => (v === null || v === undefined ? '–' : Number(v).toFixed(1));
+  const uCell = (x, r) => {
+    const v = x['u_' + r], rv = u[r].reserved, mine = x.by === u[r].id, c = colorOf(u[r].id);
+    const d = v != null && rv != null ? v - rv : null;
+    const delta = d === null ? null : html`<div style=${`font-size:10px;font-weight:400;color:${d >= 0 ? '#0F766E' : '#C2410C'}`}>${d >= 0 ? '+' : ''}${d.toFixed(1)} vs no deal</div>`;
+    return html`<td class="num mono" title=${`${u[r].id} (${r})${mine ? ', sender' : ''}: ${fmtU(v)}; no deal ${fmtU(rv)}`}
+      style=${(mine ? `font-weight:600;background:${c}1f;box-shadow:inset 3px 0 0 ${c}` : 'color:#8A8F99') + ';white-space:nowrap'}>${fmtU(v)}${delta}</td>`;
+  };
+  const utilSeries = () => sides.flatMap((r) => {
+    const a = u[r].id, i = who.indexOf(a) < 0 ? who.length : who.indexOf(a);
+    const own = [...Array(rounds).keys()].map((k) => { const o = n.trace.find((x) => x.by === a && x.round === k); return o && o['u_' + r] != null ? o['u_' + r] : null; });
+    return [{ name: a, color: colorOf(a), values: own }, ...(u[r].reserved != null ? [{ name: `${a} no deal`, color: PALETTE[(i + 2) % PALETTE.length], values: own.map(() => u[r].reserved) }] : [])];
+  });
   return html`<${Modal} title="Negotiation" onClose=${onClose} wide=${view === 'utility'}>
     <${ErrorBox} error=${err} />
     ${!n && !err && html`<div class="empty">Loading…</div>`}
@@ -421,12 +438,19 @@ function NegotiationModal({ id, path, liveId, data, onClose }) {
       ${view === 'offers' && n.trace.length > 0 && html`<div class="row" style="gap:16px">
         ${pi >= 0 && html`<div style="flex:1 1 300px"><div class="label">Unit price offered</div><${LineChart} series=${seriesFor(pi)} height=${80} dots=${true} label="Price offers by round" /></div>`}
         ${qi >= 0 && html`<div style="flex:1 1 300px"><div class="label">Quantity offered</div><${LineChart} series=${seriesFor(qi)} height=${80} dots=${true} label="Quantity offers by round" /></div>`}
+        ${u && html`<div style="flex:1 1 300px"><div class="label" title="Utility of each agent's own offers to itself; the light line is its no-deal value">Utility of own offers</div><${LineChart} series=${utilSeries()} height=${80} dots=${true} label="Each agent's utility for its own offers by round" /></div>`}
       </div>
       <${Legend} items=${who.map((w, i) => ({ name: w, color: PALETTE[i % PALETTE.length] }))} />
       <div class="tbl-wrap" style="max-height:320px;overflow:auto"><table class="t">
-        <thead><tr><th scope="col" style="width:12%" class="num">Round</th><th scope="col" style="width:28%">By</th>${issues.map((s) => html`<th scope="col" class="num">${s}</th>`)}</tr></thead>
-        <tbody>${n.trace.map((x) => html`<tr><td class="num">${x.round}</td><td class="mono">${x.by}</td>${(x.offer || []).map((v) => html`<td class="num">${v === null ? '–' : v}</td>`)}</tr>`)}</tbody>
-      </table></div>`}
+        <thead><tr><th scope="col" style="width:10%" class="num">Round</th><th scope="col" style="width:22%">By</th>${issues.map((s) => html`<th scope="col" class="num">${s}</th>`)}
+          ${u && sides.map((r) => html`<th scope="col" class="num" style="text-transform:none" title=${`Utility to ${u[r].id} (${r}): its profit if this offer were its only contract that day`}>
+            <span class="dot" style=${`display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;background:${colorOf(u[r].id)}`}></span><span class="mono">${u[r].id}</span><div class="muted" style="font-weight:400;font-size:11px">${r} · no deal ${fmtU(u[r].reserved)}</div></th>`)}</tr></thead>
+        <tbody>${n.trace.map((x) => html`<tr><td class="num">${x.round}</td><td class="mono" style="white-space:nowrap"><span class="dot" style=${`display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:${colorOf(x.by)}`}></span>${x.by}</td>${(x.offer || []).map((v) => html`<td class="num">${v === null ? '–' : v}</td>`)}
+          ${u && sides.map((r) => uCell(x, r))}</tr>`)}</tbody>
+      </table></div>
+      ${u && html`<div class="muted" style="font-size:12px">Utility = the agent's profit if that offer were its only contract that day (exogenous contracts included); the sender's own utility is highlighted, with the difference to its no-deal value (${sides.map((r) => `${u[r].id} ${fmtU(u[r].reserved)}`).join(', ')}).
+        ${!n.failed && u.seller.agreement != null && html` Agreement: <b class="mono" style=${`color:${colorOf(u.seller.id)}`}>${fmtU(u.seller.agreement)}</b> to ${u.seller.id}, <b class="mono" style=${`color:${colorOf(u.buyer.id)}`}>${fmtU(u.buyer.agreement)}</b> to ${u.buyer.id}.`}</div>`}
+      ${!u && n.utility_note && html`<div class="muted" style="font-size:12px">No utilities: ${n.utility_note}</div>`}`}
     </div>`}
   <//>`;
 }
