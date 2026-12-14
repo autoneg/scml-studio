@@ -363,7 +363,7 @@ def create_app(state: State | None = None) -> FastAPI:
             except SwitchRefused as e:
                 raise HTTPException(409, str(e)) from e
             except Exception as e:
-                raise HTTPException(400, f"Could not switch: {e}") from e
+                raise HTTPException(400, f"Could not switch to {to}: {e}") from e
         elif action == "fork":
             at = int(body.get("step", lw.current_step))
             ck = lw.checkpoint_at(at)

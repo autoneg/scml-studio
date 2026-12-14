@@ -60,19 +60,15 @@ export function WorldView({ path, liveId }) {
   const focus = (data.focus || []).find((f) => factories.some((a) => a.id === f));
   const selected = sel && factories.find((a) => a.id === sel) ? sel : focus || factories[0]?.id;
 
-  const act = async (action, body = {}) => {
+  const act = async (action, body = {}, quiet = false) => {
     setBusy(true); setNote(null);
     try {
       const r = await api(`/api/live/${liveId}/${action}`, { method: 'POST', body });
       if (action === 'fork') { go('/live', { id: r.id }); return; }
       if (action === 'checkpoint') setNote(`Checkpoint saved at step ${r.current_step}.`);
-      if (action === 'switch') {
-        const done = r.switches.slice((data?.switches || []).length);
-        setNote(`${done.map((x) => x.agent).join(', ')} now ${done.length > 1 ? 'play' : 'plays'} ${done[0]?.to} from step ${r.current_step + 1}. Earlier scores stay as they were.`);
-      }
       await load();
       return r;
-    } catch (e) { setNote(String(e.message || e)); } finally { setBusy(false); }
+    } catch (e) { if (quiet) throw e; setNote(String(e.message || e)); } finally { setBusy(false); }
   };
   const resume = async (fork) => {
     setBusy(true);
@@ -126,7 +122,7 @@ export function WorldView({ path, liveId }) {
     ${T === 0
       ? html`<main class="page"><div class="card empty">Nothing has happened yet. Press Play or step forward to start the world.</div></main>`
       : html`<${WorldBody} data=${data} step=${step} selected=${selected} onSelect=${setSel} mode=${mode} setMode=${setMode} onNeg=${setNegId}
-          switcher=${live && live.status === 'paused' && T < data.n_steps ? { act, busy, agents: meta?.agents?.[live.kind] || [] } : null} />`}
+          switcher=${live && live.status === 'paused' && T < data.n_steps ? { act, busy, kind: live.kind, agents: meta?.agents?.[live.kind] || [] } : null} />`}
     ${negId && html`<${NegotiationModal} id=${negId} path=${path} liveId=${liveId} data=${data} onClose=${() => setNegId(null)} />`}
   `;
 }
@@ -147,8 +143,9 @@ function ShortfallTicks({ data }) {
 
 function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg, switcher }) {
   const factories = data.agents.filter((a) => !a.system);
-  const typeKey = factories.map((a) => a.type).join('|');
-  const colors = useMemo(() => typeColors(factories.map((a) => a.type)), [data.name, typeKey]);
+  const allTypes = [...factories.map((a) => a.type), ...(data.switches || []).flatMap((x) => [x.from, x.to])];
+  const typeKey = allTypes.join('|');
+  const colors = useMemo(() => typeColors(allTypes), [data.name, typeKey]);
   return html`<main class="page">
     <div class="row" style="align-items:flex-start">
       <section class="card grow" aria-label="Supply chain">
@@ -239,7 +236,7 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
       return html`<g style="cursor:pointer" onClick=${() => onSelect(a.id)} role="button" tabindex="0" aria-label=${`Select ${a.id}`}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(a.id); } }}>
         ${sf > 0 && html`<circle cx=${p.x} cy=${p.y} r=${r + 5} fill="none" stroke="#C2410C" stroke-width="3" />`}
-        <circle cx=${p.x} cy=${p.y} r=${r} fill=${bankrupt ? '#B9BCC6' : colors[a.type]} stroke=${isSel ? '#16181D' : '#fff'} stroke-width=${isSel ? 3 : 1.5} />
+        <circle cx=${p.x} cy=${p.y} r=${r} fill=${bankrupt ? '#B9BCC6' : colors[typeAt(data, a, step)]} stroke=${isSel ? '#16181D' : '#fff'} stroke-width=${isSel ? 3 : 1.5} />
         <text x=${bx} y=${p.y + (bars.length ? 1 : 4)} text-anchor=${leftSide ? 'end' : 'start'} font-size="11" class="mono" fill="#16181D">${a.id}</text>
         ${bars.map(([k, c], i) => {
           const w = Math.max(2, BAR * ev[k] / maxV[k]), y = p.y + 5 + i * 6;
@@ -247,7 +244,7 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
             <text x=${bx + dir * (w + 4)} y=${y + 4.5} text-anchor=${leftSide ? 'end' : 'start'} font-size="9" class="mono" fill=${c}>${money(ev[k])}</text>`;
         })}
         ${switchesOf(data, a.id).length > 0 && html`<text x=${leftSide ? p.x + r + 3 : p.x - r - 3} y=${p.y - r + 3} text-anchor=${leftSide ? 'start' : 'end'} font-size="11" font-weight="700" fill="#C2410C" aria-hidden="true">⇄</text>`}
-        <title>${a.id} (${a.type}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}${switchesOf(data, a.id).map((x) => ` · ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}`).join('')}</title>
+        <title>${a.id} (${typeAt(data, a, step)}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}${switchesOf(data, a.id).map((x) => ` · ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}`).join('')}</title>
       </g>`;
     })}
   </svg>`;
@@ -267,7 +264,7 @@ function Insights({ data, step }) {
   const at = (k) => (g[k] || [])[step];
   const ok = at('n_negotiation_successful'), bad = at('n_negotiation_failed');
   const byType = {};
-  factories.forEach((a) => { (byType[a.type] = byType[a.type] || []).push((data.per[a.id]?.score || [])[step] ?? 0); });
+  factories.forEach((a) => { (byType[typeAt(data, a, step)] = byType[typeAt(data, a, step)] || []).push((data.per[a.id]?.score || [])[step] ?? 0); });
   const types = Object.entries(byType).map(([k, v]) => [k, mean(v)]).sort((a, b) => b[1] - a[1]);
   const mid = Math.max(1, Math.floor(data.n_levels / 2));
   const pkey = `trading_price_${mid}`;
@@ -290,6 +287,13 @@ function Insights({ data, step }) {
 // strategy switches: a switch logged at step S first plays in step index S (shown as step S+1)
 function switchesOf(data, id) {
   return (data.switches || []).filter((x) => id === undefined || x.agent === id);
+}
+// the type a factory played at a (0-based) step: walk its switches back from the latest
+function typeAt(data, a, step) {
+  let t = a.type;
+  const mine = switchesOf(data, a.id);
+  for (let i = mine.length - 1; i >= 0; i--) if (step < mine[i].step) t = mine[i].from;
+  return t;
 }
 function switchMarks(list) {
   return list.map((x) => ({ at: x.step - 0.5, title: `${x.agent}: ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}` }));
@@ -316,12 +320,19 @@ function SwitchLog({ data, onSelect }) {
 function SwitchControl({ data, id, type, switcher, colors }) {
   const [to, setTo] = useState('');
   const [all, setAll] = useState(false);
+  const [msg, setMsg] = useState(null); // { ok, text }
   const same = data.agents.filter((x) => !x.system && x.type === type).length;
   const listId = `switch-agents-${id}`;
   const submit = (e) => {
     e.preventDefault();
     if (!to.trim()) return;
-    switcher.act('switch', { agent: id, to: to.trim(), all: all && same > 1 }).then((r) => { if (r) { setTo(''); setAll(false); } });
+    setMsg(null);
+    const before = (data.switches || []).length;
+    switcher.act('switch', { agent: id, to: to.trim(), all: all && same > 1 }, true).then((r) => {
+      const done = r.switches.slice(before);
+      setTo(''); setAll(false);
+      setMsg({ ok: true, text: `${done.map((x) => x.agent).join(', ')} ${done.length > 1 ? 'play' : 'plays'} ${shortType(done[0]?.to)} from step ${r.current_step + 1}. Earlier scores stay as they were.` });
+    }, (e) => setMsg({ ok: false, text: String(e.message || e) }));
   };
   return html`<form class="stack" style="gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #E4E2DA)" onSubmit=${submit}>
     <div style="font-weight:600">Switch strategy</div>
@@ -337,6 +348,9 @@ function SwitchControl({ data, id, type, switcher, colors }) {
       <button class="btn small primary" type="submit" disabled=${switcher.busy || !to.trim()}>Switch${all && same > 1 ? ` ${same} factories` : ''}</button>
       <span class="muted" style="font-size:12px">Takes effect from step ${data.steps_done + 1}.</span>
     </div>
+    ${switcher.kind === 'std' && html`<div role="note" style="font-size:12px;padding:6px 8px;border-radius:6px;background:#FFF4EC;color:#8A3B0A">
+      In a std world the new strategy takes over this factory's signed future contracts, inventory and balance. It can see them through its AWI but did not negotiate them, and it starts without anything the old strategy remembered (partner models, plans).</div>`}
+    ${msg && html`<div role=${msg.ok ? 'status' : 'alert'} class=${msg.ok ? 'muted' : 'error'} style="font-size:12px">${msg.text}</div>`}
   </form>`;
 }
 
@@ -361,7 +375,7 @@ function AgentPanel({ data, step, id, onNeg, switcher, colors }) {
   const marks = switchMarks(mine);
   return html`<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-      <h2><span class="mono">${id}</span> · ${shortType(a?.type)}</h2><span class="muted" style="font-size:12px">level ${a?.level ?? '?'}</span>
+      <h2><span class="mono">${id}</span> · ${shortType(a ? typeAt(data, a, step) : '?')}</h2><span class="muted" style="font-size:12px">level ${a?.level ?? '?'}</span>
     </div>
     <div class="kpis">
       <div><div class="k">Score now</div><div class="v">${fmt((p.score || [])[step])}</div></div>
@@ -370,7 +384,7 @@ function AgentPanel({ data, step, id, onNeg, switcher, colors }) {
     </div>
     <div class="label">Score</div>
     ${mine.length > 0 && html`<div role="note" style="font-size:12px;margin:-4px 0 8px;padding:6px 8px;border-radius:6px;background:#FFF4EC;color:#8A3B0A">
-      Strategy switched: ${mine.map((x, i) => html`${i ? '; ' : ''}${shortType(x.from)} → <b>${shortType(x.to)}</b> from step ${x.step + 1}`)}. This score mixes ${mine.length + 1} strategies (orange dashes).</div>`}
+      Strategy switched: ${mine.map((x, i) => html`${i ? '; ' : ''}${shortType(x.from)} → <b>${shortType(x.to)}</b> from step ${x.step + 1}${x.future_sales || x.future_supplies ? `, taking over ${x.future_sales} units to sell and ${x.future_supplies} to buy that the old strategy had agreed` : ''}`)}. This score mixes ${mine.length + 1} strategies (orange dashes).</div>`}
     <${LineChart} series=${[{ values: p.score || [], color: '#1D4ED8' }]} height=${60} cursor=${step} label=${`Score of ${id}`} marks=${marks} />
     ${p.balance && html`<div class="label" style="margin-top:8px">Balance</div><${LineChart} series=${[{ values: p.balance, color: '#0F766E' }]} height=${50} cursor=${step} label=${`Balance of ${id}`} marks=${marks} />`}
     <div style="font-weight:600;margin:12px 0 4px">At step ${step + 1}</div>
@@ -411,15 +425,14 @@ function Charts({ data, step, colors }) {
   const factories = data.agents.filter((a) => !a.system);
   const types = Object.keys(colors);
   const typeSeries = types.map((ty) => {
-    const ids = factories.filter((a) => a.type === ty).map((a) => a.id);
-    return { name: shortType(ty), color: colors[ty], values: [...Array(T).keys()].map((i) => mean(ids.map((id) => (data.per[id]?.score || [])[i] ?? 0))) };
+    return { name: shortType(ty), color: colors[ty], values: [...Array(T).keys()].map((i) => { const ids = factories.filter((a) => typeAt(data, a, i) === ty).map((a) => a.id); return ids.length ? mean(ids.map((id) => (data.per[id]?.score || [])[i] ?? 0)) : null; }) };
   });
   const supply = Object.keys(g).filter((k) => k.startsWith('exogenous_quantity_')).sort()[0];
   const cards = [
     { title: 'Trading price', sub: 'per product', series: prods.map((k, i) => ({ name: 'product ' + k.split('_').pop(), color: PALETTE[i % PALETTE.length], values: g[k] })) },
     { title: 'Negotiation outcomes', sub: 'per step, all factories', zero: true, series: [{ name: 'agreed', color: '#1D4ED8', values: g.n_negotiation_successful || [] }, { name: 'failed', color: '#C2410C', values: g.n_negotiation_failed || [] }] },
     { title: 'Raw supply vs total shortfall', sub: 'units per step', zero: true, series: [{ name: 'supply', color: '#1D4ED8', values: supply ? g[supply] : [] }, { name: 'shortfall', color: '#C2410C', values: tot }] },
-    { title: 'Score by agent type', sub: switchesOf(data).length ? 'mean score so far, by current type; dashes mark strategy switches' : 'mean score so far', series: typeSeries, marks: switchMarks(switchesOf(data)) },
+    { title: 'Score by agent type', sub: switchesOf(data).length ? 'mean score so far of the factories playing each type at that step; dashes mark switches' : 'mean score so far', series: typeSeries, marks: switchMarks(switchesOf(data)) },
   ];
   return html`<section class="charts" aria-label="Market over time">
     ${cards.map((c) => html`<div class="card">

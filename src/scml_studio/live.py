@@ -112,6 +112,13 @@ def _new_strategy(cls: type, adapter):
     return obj
 
 
+def _open_commitments(adapter) -> dict[str, int]:
+    try:
+        return {"future_sales": int(adapter.awi.total_future_sales), "future_supplies": int(adapter.awi.total_future_supplies)}
+    except Exception:
+        return {}
+
+
 def switch_strategy(world, changes: list[tuple[str, type]]) -> list[dict[str, Any]]:
     """Give some factories new strategies, between steps.
 
@@ -157,6 +164,9 @@ def switch_strategy(world, changes: list[tuple[str, type]]) -> list[dict[str, An
             if isinstance(lst, list) and i < len(lst):
                 lst[i] = value
         rec = {"step": step, "agent": aid, "from": short_type(before), "to": short_type(ad.type_name), "from_full": before, "to_full": ad.type_name, "time": time.time()}
+        # std: signed contracts still to be delivered stay with the factory; the new strategy
+        # sees them through its awi but never negotiated them (oneshot: always zero)
+        rec.update(_open_commitments(ad))
         log.append(rec)
         out.append(rec)
     return out

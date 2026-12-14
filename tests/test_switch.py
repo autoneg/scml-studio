@@ -41,6 +41,9 @@ def test_switch_one_factory(runs: Path, world: str, agents: list[str], new: str)
     old_obj = weakref.ref(lw.world.agents[target["id"]]._obj)
     recs = lw.switch(target["id"], new)
     assert [(r["step"], r["agent"], r["from"], r["to"]) for r in recs] == [(4, target["id"], target["type"], new)]
+    assert recs[0]["future_sales"] >= 0 and recs[0]["future_supplies"] >= 0, "the switch records the commitments it inherits"
+    if world == "oneshot":
+        assert recs[0]["future_sales"] == recs[0]["future_supplies"] == 0, "nothing outlives a step in oneshot"
     after = {a["id"]: a for a in _factories(lw)}
     assert after[target["id"]]["type"] == new, "the reported type follows the new strategy"
     assert sum(a["type"] == new for a in after.values()) == 1, "only the chosen factory changed"
