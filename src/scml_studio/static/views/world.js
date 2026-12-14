@@ -27,6 +27,8 @@ export function WorldView({ path, liveId }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
   const pending = useRef(false);
+  const [meta, setMeta] = useState(null);
+  useEffect(() => { if (liveId) api('/api/meta').then(setMeta, () => {}); }, [liveId]);
 
   const load = async () => {
     if (pending.current) return;
@@ -64,7 +66,12 @@ export function WorldView({ path, liveId }) {
       const r = await api(`/api/live/${liveId}/${action}`, { method: 'POST', body });
       if (action === 'fork') { go('/live', { id: r.id }); return; }
       if (action === 'checkpoint') setNote(`Checkpoint saved at step ${r.current_step}.`);
+      if (action === 'switch') {
+        const done = r.switches.slice((data?.switches || []).length);
+        setNote(`${done.map((x) => x.agent).join(', ')} now ${done.length > 1 ? 'play' : 'plays'} ${done[0]?.to} from step ${r.current_step + 1}. Earlier scores stay as they were.`);
+      }
       await load();
+      return r;
     } catch (e) { setNote(String(e.message || e)); } finally { setBusy(false); }
   };
   const resume = async (fork) => {
@@ -118,7 +125,8 @@ export function WorldView({ path, liveId }) {
     </section>
     ${T === 0
       ? html`<main class="page"><div class="card empty">Nothing has happened yet. Press Play or step forward to start the world.</div></main>`
-      : html`<${WorldBody} data=${data} step=${step} selected=${selected} onSelect=${setSel} mode=${mode} setMode=${setMode} onNeg=${setNegId} />`}
+      : html`<${WorldBody} data=${data} step=${step} selected=${selected} onSelect=${setSel} mode=${mode} setMode=${setMode} onNeg=${setNegId}
+          switcher=${live && live.status === 'paused' && T < data.n_steps ? { act, busy, agents: meta?.agents?.[live.kind] || [] } : null} />`}
     ${negId && html`<${NegotiationModal} id=${negId} path=${path} liveId=${liveId} data=${data} onClose=${() => setNegId(null)} />`}
   `;
 }
@@ -137,9 +145,10 @@ function ShortfallTicks({ data }) {
   </svg>`;
 }
 
-function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg }) {
+function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg, switcher }) {
   const factories = data.agents.filter((a) => !a.system);
-  const colors = useMemo(() => typeColors(factories.map((a) => a.type)), [data.name, factories.length]);
+  const typeKey = factories.map((a) => a.type).join('|');
+  const colors = useMemo(() => typeColors(factories.map((a) => a.type)), [data.name, typeKey]);
   return html`<main class="page">
     <div class="row" style="align-items:flex-start">
       <section class="card grow" aria-label="Supply chain">
@@ -156,7 +165,8 @@ function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg }) {
       </section>
       <aside class="side stack" aria-label="Insights">
         <${Insights} data=${data} step=${step} />
-        <${AgentPanel} data=${data} step=${step} id=${selected} onNeg=${onNeg} />
+        <${SwitchLog} data=${data} onSelect=${onSelect} />
+        <${AgentPanel} data=${data} step=${step} id=${selected} onNeg=${onNeg} switcher=${switcher} colors=${colors} />
       </aside>
     </div>
     <${Charts} data=${data} step=${step} colors=${colors} />
@@ -236,7 +246,8 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
           return html`<rect x=${dir < 0 ? bx - w : bx} y=${y} width=${w.toFixed(1)} height="4" rx="1" fill=${c} fill-opacity="0.85" />
             <text x=${bx + dir * (w + 4)} y=${y + 4.5} text-anchor=${leftSide ? 'end' : 'start'} font-size="9" class="mono" fill=${c}>${money(ev[k])}</text>`;
         })}
-        <title>${a.id} (${a.type}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}</title>
+        ${switchesOf(data, a.id).length > 0 && html`<text x=${leftSide ? p.x + r + 3 : p.x - r - 3} y=${p.y - r + 3} text-anchor=${leftSide ? 'start' : 'end'} font-size="11" font-weight="700" fill="#C2410C" aria-hidden="true">⇄</text>`}
+        <title>${a.id} (${a.type}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}${switchesOf(data, a.id).map((x) => ` · ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}`).join('')}</title>
       </g>`;
     })}
   </svg>`;
@@ -276,7 +287,60 @@ function Insights({ data, step }) {
   </div>`;
 }
 
-function AgentPanel({ data, step, id, onNeg }) {
+// strategy switches: a switch logged at step S first plays in step index S (shown as step S+1)
+function switchesOf(data, id) {
+  return (data.switches || []).filter((x) => id === undefined || x.agent === id);
+}
+function switchMarks(list) {
+  return list.map((x) => ({ at: x.step - 0.5, title: `${x.agent}: ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}` }));
+}
+
+function SwitchLog({ data, onSelect }) {
+  const list = switchesOf(data);
+  if (!list.length) return null;
+  const groups = [];
+  list.forEach((x) => {
+    const g = groups.find((y) => y.step === x.step && y.from === x.from && y.to === x.to);
+    if (g) g.agents.push(x.agent); else groups.push({ step: x.step, from: x.from, to: x.to, agents: [x.agent] });
+  });
+  return html`<div class="card"><div class="label" style="margin-bottom:6px">Strategy switches (${list.length})</div>
+    <div class="muted" style="font-size:12px;margin-bottom:6px">Scores of switched factories mix strategies; orange dashes on the charts mark each switch.</div>
+    <div style="max-height:180px;overflow:auto">
+    ${groups.map((g) => html`<div style="padding:6px 0;border-top:1px solid var(--line-soft);font-size:13px">
+      <div>Step ${g.step + 1}: ${shortType(g.from)} → <b>${shortType(g.to)}</b></div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 10px">${g.agents.map((a) => html`<button class="linkish mono" style="font-size:12px" onClick=${() => onSelect(a)}>${a}</button>`)}</div>
+    </div>`)}
+    </div></div>`;
+}
+
+function SwitchControl({ data, id, type, switcher, colors }) {
+  const [to, setTo] = useState('');
+  const [all, setAll] = useState(false);
+  const same = data.agents.filter((x) => !x.system && x.type === type).length;
+  const listId = `switch-agents-${id}`;
+  const submit = (e) => {
+    e.preventDefault();
+    if (!to.trim()) return;
+    switcher.act('switch', { agent: id, to: to.trim(), all: all && same > 1 }).then((r) => { if (r) { setTo(''); setAll(false); } });
+  };
+  return html`<form class="stack" style="gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #E4E2DA)" onSubmit=${submit}>
+    <div style="font-weight:600">Switch strategy</div>
+    <div class="field"><label for=${listId + '-in'}>New agent: a built-in name or an import path</label>
+      <input id=${listId + '-in'} class="input mono" list=${listId} value=${to} placeholder="e.g. GreedySyncAgent or mypkg.MyAgent"
+        onInput=${(e) => setTo(e.target.value)} autocomplete="off" />
+      <datalist id=${listId}>${switcher.agents.filter((a) => a.name !== type).map((a) => html`<option value=${a.name}>${a.path}</option>`)}</datalist>
+    </div>
+    ${same > 1 && html`<label style="display:flex;gap:8px;align-items:center;font-size:13px">
+      <input type="checkbox" checked=${all} onChange=${(e) => setAll(e.target.checked)} />
+      <span>All ${same} factories using <span style="background:${colors?.[type] || '#B9BCC6'};display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 3px 0 2px"></span>${shortType(type)}</span></label>`}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn small primary" type="submit" disabled=${switcher.busy || !to.trim()}>Switch${all && same > 1 ? ` ${same} factories` : ''}</button>
+      <span class="muted" style="font-size:12px">Takes effect from step ${data.steps_done + 1}.</span>
+    </div>
+  </form>`;
+}
+
+function AgentPanel({ data, step, id, onNeg, switcher, colors }) {
   if (!id) return null;
   const a = data.agents.find((x) => x.id === id);
   const p = data.per[id] || {};
@@ -293,6 +357,8 @@ function AgentPanel({ data, step, id, onNeg }) {
   const unit = (q, v) => (q ? ` @ ${fmt(v / q, 1)}` : '');
   const negs = useStepNegotiations(data, step, id);
   const nFactories = data.agents.filter((x) => !x.system).length;
+  const mine = switchesOf(data, id);
+  const marks = switchMarks(mine);
   return html`<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
       <h2><span class="mono">${id}</span> · ${shortType(a?.type)}</h2><span class="muted" style="font-size:12px">level ${a?.level ?? '?'}</span>
@@ -303,8 +369,10 @@ function AgentPanel({ data, step, id, onNeg }) {
       <div><div class="k">Shortfall</div><div class="v" style="color:${sf > 0 ? '#C2410C' : 'inherit'}">${sf}</div></div>
     </div>
     <div class="label">Score</div>
-    <${LineChart} series=${[{ values: p.score || [], color: '#1D4ED8' }]} height=${60} cursor=${step} label=${`Score of ${id}`} />
-    ${p.balance && html`<div class="label" style="margin-top:8px">Balance</div><${LineChart} series=${[{ values: p.balance, color: '#0F766E' }]} height=${50} cursor=${step} label=${`Balance of ${id}`} />`}
+    ${mine.length > 0 && html`<div role="note" style="font-size:12px;margin:-4px 0 8px;padding:6px 8px;border-radius:6px;background:#FFF4EC;color:#8A3B0A">
+      Strategy switched: ${mine.map((x, i) => html`${i ? '; ' : ''}${shortType(x.from)} → <b>${shortType(x.to)}</b> from step ${x.step + 1}`)}. This score mixes ${mine.length + 1} strategies (orange dashes).</div>`}
+    <${LineChart} series=${[{ values: p.score || [], color: '#1D4ED8' }]} height=${60} cursor=${step} label=${`Score of ${id}`} marks=${marks} />
+    ${p.balance && html`<div class="label" style="margin-top:8px">Balance</div><${LineChart} series=${[{ values: p.balance, color: '#0F766E' }]} height=${50} cursor=${step} label=${`Balance of ${id}`} marks=${marks} />`}
     <div style="font-weight:600;margin:12px 0 4px">At step ${step + 1}</div>
     ${exoIn > 0 && html`<div class="deal" title="Exogenous supply bought from SELLER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_IN}"></span>exogenous supply</span><span>${exoIn} u${unit(exoIn, exo.inV)} = ${money(exo.inV)}</span></div>`}
     ${exoOut > 0 && html`<div class="deal" title="Exogenous sale to BUYER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_OUT}"></span>exogenous sale</span><span>${exoOut} u${unit(exoOut, exo.outV)} = ${money(exo.outV)}</span></div>`}
@@ -318,6 +386,7 @@ function AgentPanel({ data, step, id, onNeg }) {
         <span style="color:${n.failed ? '#C2410C' : 'inherit'}">${n.failed ? 'failed' : n.agreement || 'agreed'} · ${n.rounds} rounds</span></div>`)}
       </div>`}
     ${!negs.length && data.log_level === 'summary' && html`<div class="muted" style="font-size:12px;margin-top:10px">Negotiations are not recorded at the summary log level.</div>`}
+    ${switcher && html`<${SwitchControl} key=${id} data=${data} id=${id} type=${a?.type} switcher=${switcher} colors=${colors} />`}
   </div>`;
 }
 
@@ -350,14 +419,14 @@ function Charts({ data, step, colors }) {
     { title: 'Trading price', sub: 'per product', series: prods.map((k, i) => ({ name: 'product ' + k.split('_').pop(), color: PALETTE[i % PALETTE.length], values: g[k] })) },
     { title: 'Negotiation outcomes', sub: 'per step, all factories', zero: true, series: [{ name: 'agreed', color: '#1D4ED8', values: g.n_negotiation_successful || [] }, { name: 'failed', color: '#C2410C', values: g.n_negotiation_failed || [] }] },
     { title: 'Raw supply vs total shortfall', sub: 'units per step', zero: true, series: [{ name: 'supply', color: '#1D4ED8', values: supply ? g[supply] : [] }, { name: 'shortfall', color: '#C2410C', values: tot }] },
-    { title: 'Score by agent type', sub: 'mean score so far', series: typeSeries },
+    { title: 'Score by agent type', sub: switchesOf(data).length ? 'mean score so far, by current type; dashes mark strategy switches' : 'mean score so far', series: typeSeries, marks: switchMarks(switchesOf(data)) },
   ];
   return html`<section class="charts" aria-label="Market over time">
     ${cards.map((c) => html`<div class="card">
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h3 style="font-size:14px">${c.title}</h3>
         <span class="mono" style="font-size:12px">${c.series.slice(0, 2).map((s) => fmt(s.values[step])).join(' / ')}</span></div>
       <div class="muted" style="font-size:12px;margin:2px 0 6px">${c.sub}</div>
-      <${LineChart} series=${c.series} cursor=${step} label=${c.title} zero=${c.zero} />
+      <${LineChart} series=${c.series} cursor=${step} label=${c.title} zero=${c.zero} marks=${c.marks} />
       <${Legend} items=${c.series} />
     </div>`)}
   </section>`;

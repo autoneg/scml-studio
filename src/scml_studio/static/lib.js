@@ -74,7 +74,8 @@ export function path(values, w, h, lo, hi, pad = 4) {
 }
 
 // A small multi-series line chart with a step cursor.
-export function LineChart({ series, height = 90, cursor = null, label = 'chart', zero = false, dots = false }) {
+// marks: optional vertical markers [{ at, title }] at a (fractional) step index, e.g. strategy switches
+export function LineChart({ series, height = 90, cursor = null, label = 'chart', zero = false, dots = false, marks = null }) {
   const W = 300;
   const all = series.flatMap((s) => s.values.filter((v) => v !== null && v !== undefined));
   if (!all.length) return html`<div class="muted" style="height:${height}px;display:flex;align-items:center;justify-content:center;font-size:12px">no data yet</div>`;
@@ -85,6 +86,7 @@ export function LineChart({ series, height = 90, cursor = null, label = 'chart',
   return html`<svg viewBox="0 0 ${W} ${height}" preserveAspectRatio="none" style="width:100%;height:${height}px;display:block" role="img" aria-label=${label}>
     ${series.map((s) => html`<path d=${path(s.values, W, height, lo, hi)} fill="none" stroke=${s.color} stroke-width="2" vector-effect="non-scaling-stroke" />`)}
     ${dots && series.map((s) => s.values.map((v, i) => (v === null || v === undefined ? null : html`<rect x=${(n === 0 ? W / 2 : i * W / n) - 3} y=${height - 4 - (v - lo) / ((hi - lo) || 1) * (height - 8) - 3} width="6" height="6" fill=${s.color} />`)))}
+    ${(marks || []).map((m) => { const mx = (Math.max(0, Math.min(n, m.at)) * W / n).toFixed(1); return html`<g><line x1=${mx} x2=${mx} y1="0" y2=${height} stroke="#C2410C" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" /><line x1=${mx} x2=${mx} y1="0" y2=${height} stroke="transparent" stroke-width="8" vector-effect="non-scaling-stroke"><title>${m.title || ''}</title></line></g>`; })}
     ${cx !== null && html`<line x1=${cx} x2=${cx} y1="0" y2=${height} stroke="#16181D" stroke-dasharray="2 3" vector-effect="non-scaling-stroke" />`}
   </svg>
   <div style="display:flex;justify-content:space-between;font-size:10px;color:#5A5E68" class="mono"><span>${fmt(lo)}</span><span>${fmt(hi)}</span></div>`;
