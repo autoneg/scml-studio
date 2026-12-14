@@ -24,6 +24,25 @@ function TrackYear({ meta, track, year, onChange }) {
   </div>`;
 }
 
+// What each log level keeps (see loglevel.py), and rough disk use per world step, measured on
+// 20-step worlds with the default factory counts (KB/step; SCML2020-style worlds have no ufuns).
+const LEVEL_TEXT = {
+  summary: 'Stats and contracts: the production graph, scores, prices and insights.',
+  negotiations: 'Adds every negotiation with its offers: negotiation lists and offer traces.',
+  full: 'Adds each factory\'s utility function per step: utility-space plots and offer utilities.',
+};
+const KB_PER_STEP = { oneshot: { summary: 8, negotiations: 17, full: 18 }, std: { summary: 9, negotiations: 44, full: 50 }, scml2020: { summary: 18, negotiations: 37, full: 37 } };
+const size = (kb) => (kb >= 1024 ? `${(kb / 1024).toFixed(kb >= 10240 ? 0 : 1)} MB` : `${Math.round(kb)} KB`);
+
+// The log level select, with what it keeps and roughly how much disk each world takes.
+export function LogLevelField({ levels, level, setLevel, style, steps, note = '' }) {
+  const kb = KB_PER_STEP[style]?.[level];
+  return html`<div class="field"><span>Log level (what is saved for later viewing)</span>
+    <div class="toggles" role="radiogroup">${levels.map((l) => html`<button type="button" role="radio" aria-checked=${l === level} class=${'toggle' + (l === level ? ' on' : '')} onClick=${() => setLevel(l)}>${l}</button>`)}</div>
+    <span class="muted" style="font-size:12px">${LEVEL_TEXT[level]}${kb && +steps > 0 ? ` About ${size(kb * steps)} per world of ${steps} steps.` : ''}${style === 'scml2020' && level === 'full' ? ' SCML2020-style worlds have no utility functions to record.' : ''}${note}</span>
+  </div>`;
+}
+
 const styleOf = (meta, track, year) => meta.tracks.find((t) => t.track === track && t.year === year)?.style;
 const defaultsOf = (meta, track, year) => meta.tracks.find((t) => t.track === track && t.year === year)?.defaults || [];
 
@@ -135,6 +154,7 @@ export function NewWorld({ preset }) {
   const [steps, setSteps] = useState(50);
   const [levels, setLevels] = useState(2);
   const [seed, setSeed] = useState('');
+  const [level, setLevel] = useState('full');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   if (error) return html`<main class="page"><${ErrorBox} error=${error} /></main>`;
@@ -142,7 +162,7 @@ export function NewWorld({ preset }) {
   const create = async (agents) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api('/api/live', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, agents, n_steps: +steps, n_processes: +levels, seed: seed === '' ? null : +seed } });
+      const r = await api('/api/live', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, agents, n_steps: +steps, n_processes: +levels, seed: seed === '' ? null : +seed } });
       go('/live', { id: r.id });
     } catch (ex) { setErr(ex); setBusy(false); }
   };
@@ -159,6 +179,7 @@ export function NewWorld({ preset }) {
         <label class="field"><span>Production levels</span><input class="input" type="number" min="2" max="6" value=${levels} onInput=${(e) => setLevels(e.target.value)} /></label>
         <label class="field"><span>Seed (optional)</span><input class="input" type="number" value=${seed} onInput=${(e) => setSeed(e.target.value)} placeholder="random" /></label>
       </div>
+      <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${styleOf(meta, s.ty.track, s.ty.year)} steps=${steps} />
       <${ErrorBox} error=${err} />
       <button class="btn primary" style="align-self:flex-start" type="submit" disabled=${busy || !s.chosen.length}>${busy ? 'Creating…' : s.selfPlay ? 'Create self-play world' : 'Create world'}</button>
     </form>
@@ -172,6 +193,7 @@ export function NewTournament({ preset }) {
   const [runs, setRuns] = useState(1);
   const [steps, setSteps] = useState(30);
   const [parallel, setParallel] = useState('parallel');
+  const [level, setLevel] = useState('full');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   if (error) return html`<main class="page"><${ErrorBox} error=${error} /></main>`;
@@ -179,7 +201,7 @@ export function NewTournament({ preset }) {
   const start = async (competitors, selfPlay) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api('/api/tournaments', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, competitors, self_play: selfPlay, n_configs: +configs, n_runs_per_world: +runs, n_steps: +steps, parallelism: parallel } });
+      const r = await api('/api/tournaments', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, competitors, self_play: selfPlay, n_configs: +configs, n_runs_per_world: +runs, n_steps: +steps, parallelism: parallel } });
       go('/tournament', { path: r.path });
     } catch (ex) { setErr(ex); setBusy(false); }
   };
@@ -199,6 +221,7 @@ export function NewTournament({ preset }) {
         <label class="field"><span>Run worlds</span><select class="input" onChange=${(e) => setParallel(e.target.value)}>
           <option value="parallel" selected=${parallel === 'parallel'}>in parallel</option><option value="serial" selected=${parallel === 'serial'}>one at a time</option></select></label>
       </div>
+      <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${styleOf(meta, s.ty.track, s.ty.year)} steps=${steps} note=" A tournament runs many worlds (configurations × assignments × runs)." />
       <${ErrorBox} error=${err} />
       <button class="btn primary" style="align-self:flex-start" type="submit" disabled=${busy || !ok}>${busy ? 'Starting…' : s.selfPlay ? 'Start self-play tournament' : 'Start tournament'}</button>
     </form>

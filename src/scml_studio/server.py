@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, loglevel
 from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks
 from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
@@ -138,6 +138,7 @@ def create_app(state: State | None = None) -> FastAPI:
             worlds=sorted(WORLDS),
             agents={k: builtin_agents(k) for k in WORLDS},
             default_year=DEFAULT_YEAR,
+            log_levels=list(loglevel.LEVELS),
             tracks=[{k: t[k] for k in ("track", "year", "label", "style", "defaults")} for t in tracks()],
             contexts={k: [dict(name=n, cls=c, any_year=context_takes_year(k, c)) for n, c in v] for k, v in CONTEXTS.items()},
         )
@@ -207,6 +208,7 @@ def create_app(state: State | None = None) -> FastAPI:
     @app.post("/api/live")
     def live_create(spec: dict[str, Any] = Body(...)):
         try:
+            spec = dict(spec, log_level=loglevel.check(spec.get("log_level")))
             lw = LiveWorld.create(RunSpec.from_dict(spec), st.home / "runs")
         except Exception as e:
             raise HTTPException(400, f"Could not create the world: {e}") from e
@@ -320,6 +322,7 @@ def create_app(state: State | None = None) -> FastAPI:
 
         try:  # fail fast on an unknown year or agent, before a process is started
             track_info(spec.get("world", "oneshot"), spec.get("year"))
+            loglevel.check(spec.get("log_level"))
             for c in comps:
                 resolve(c, spec.get("world", "oneshot"), spec.get("year"))
         except Exception as e:
@@ -361,6 +364,11 @@ def create_app(state: State | None = None) -> FastAPI:
         # fail fast on bad agent names, before a process is started
         from .agents import resolve
         from .experiments import check_year
+
+        try:
+            loglevel.check(spec.get("log_level"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
         try:
             check_year(spec)

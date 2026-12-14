@@ -223,6 +223,9 @@ def run_job(spec: dict[str, Any], job: dict[str, Any], folder: str | None = None
             w = ctx.world_type(**(ctx.world_params | cfg), one_offer_per_step=True, name=name, no_logs=True)
         else:
             w = W(**cfg, name=name, no_logs=True)
+        from .loglevel import apply as apply_level
+
+        apply_level(w, spec.get("log_level"))
         from .ufuns import record_step
 
         # World.run(), recording each step's ufuns

@@ -18,6 +18,7 @@ from typing import Any
 
 import pandas as pd
 
+from .loglevel import read_level
 from .ufuns import load_ufuns
 
 __all__ = [
@@ -132,6 +133,7 @@ class WorldData:
     path: str | None = None
     focus: list[str] = field(default_factory=list)  # agents to select first (e.g. the tested agent)
     ufuns: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)  # step -> agent -> ufun params
+    log_level: str | None = None  # summary | negotiations | full, when known (see loglevel.py)
 
     # ---- derived views -------------------------------------------------
     @property
@@ -210,6 +212,8 @@ class WorldData:
             exo_in_value={k: [round(x, 2) for x in v] for k, v in exo_in_value.items()},
             exo_out_value={k: [round(x, 2) for x in v] for k, v in exo_out_value.items()},
             n_negotiations=int(len(self.negotiations)),
+            log_level=self.log_level,
+            has_ufuns=bool(self.ufuns),
             focus=self.focus,
             scores={k: _num(v) for k, v in self.scores.items()},
             info=_jsonable_info(self.info),
@@ -239,6 +243,16 @@ class WorldData:
                 )
             )
         return out
+
+    def no_ufuns_reason(self) -> str:
+        """Why this world has no utility functions to plot."""
+        if re.fullmatch(r"SCML20\d\dWorld", str(self.world_type)):
+            return "SCML2020-style worlds (Standard 2020-2023) have no OneShot utility functions to plot."
+        if self.log_level in ("summary", "negotiations"):
+            return f"Utility functions are not recorded at the '{self.log_level}' log level; run at 'full' to get them."
+        if self.ufuns:
+            return "Utility functions were not recorded for this step."
+        return "Utility functions were not recorded for this world: run it from scml-studio at the 'full' log level to get them."
 
     def negotiation(self, nid: str, utilities: bool = True) -> dict[str, Any] | None:
         """One negotiation with its offer trace.
@@ -299,7 +313,7 @@ class WorldData:
 
         at = self.ufuns.get(int(n["step"])) if n["step"] is not None else None
         if not at:
-            n["utility_note"] = "Utility functions were not recorded for this world (only worlds run in scml-studio record them)."
+            n["utility_note"] = self.no_ufuns_reason()
             return
         try:
             n["utility"] = trace_utilities(n, at, n["trace"])
@@ -319,7 +333,7 @@ class WorldData:
         step = n["step"]
         at = self.ufuns.get(int(step)) if step is not None else None
         if not at:
-            raise LookupError("Utility functions were not recorded for this world. Worlds run in scml-studio (live runs and experiments) record them.")
+            raise LookupError(self.no_ufuns_reason())
         return utility_figure(n, at, n["trace"])
 
 
@@ -497,4 +511,5 @@ def load_world_folder(folder: Path | str) -> WorldData:
         path=str(folder),
         focus=list(meta.get("focus") or []),
         ufuns=load_ufuns(folder),
+        log_level=meta.get("log_level") or (meta.get("spec") or {}).get("log_level") or read_level(folder),
     )

@@ -294,6 +294,66 @@ class TournamentRun:
         return dict(id=self.id, name=self.spec.get("name"), status=status, n_done=done, n_expected=expected, spec=self.spec, path=str(self.folder))
 
 
+def _find_spec(start: Path) -> tuple[dict[str, Any], Path] | None:
+    """The studio spec of the tournament a world folder belongs to (walking up from it)."""
+    for d in [start, *start.parents]:
+        p = d / "studio-tournament.json"
+        if p.exists():
+            with open(p) as f:
+                return json.load(f), d
+    return None
+
+
+def studio_world_generator(**kwargs):
+    """The world generator scml-studio hands to negmas: the year's own generator, then the log level.
+
+    A plain module-level function, so negmas (and its worker processes) can find it by name.
+    It reads the level from the tournament's `studio-tournament.json`, found from the world's
+    log folder. At `full` it records every factory's ufun after each step and writes them
+    into the world's folder as it goes (negmas has no end-of-world hook, and stops worlds
+    early at their time limit).
+    """
+    import scml.utils as su
+
+    from .agents import track_info
+    from .loglevel import TOURNAMENT_DEFAULT, apply, check, write_level
+
+    log_folder = (kwargs.get("world_params") or {}).get("log_folder")
+    found = _find_spec(Path(log_folder)) if log_folder else None
+    spec = found[0] if found else {}
+    info = track_info(spec.get("world", "oneshot"), spec.get("year"))
+    world = getattr(su, info["generator"])(**kwargs)
+    level = check(spec.get("log_level"), TOURNAMENT_DEFAULT)
+    apply(world, level)
+    folder = Path(world.log_folder or log_folder or ".")
+    try:
+        write_level(folder, level)
+    except OSError:
+        pass
+    if level == "full":
+        _record_ufuns(world, folder)
+    return world
+
+
+def _record_ufuns(world, folder: Path) -> None:
+    from .ufuns import record_step, save_ufuns
+
+    step = world.step
+
+    def recording_step(*args, **kwargs):
+        go_on = step(*args, **kwargs)
+        record_step(world)
+        n = int(world.current_step)
+        if not go_on or n >= int(world.n_steps) or n % 5 == 0:
+            try:
+                save_ufuns(world, folder)
+            except OSError:
+                pass
+        return go_on
+
+    world.step = recording_step
+
+
 def _worker(folder: Path) -> None:
     """Runs inside the child process."""
     from negmas.tournaments import evaluate_tournament, run_tournament
@@ -321,7 +381,8 @@ def _worker(folder: Path) -> None:
         if stage.name == "configs":  # configs_only returns the configs folder inside the stage
             stage = stage.parent
         print("created", stage, flush=True)
-    run_tournament(stage, world_generator=getattr(su, gen), score_calculator=getattr(su, calc), parallelism=spec.get("parallelism", "parallel"), compact=True, print_exceptions=True)
+    # studio_world_generator calls the year's generator (`gen`) and applies the log level
+    run_tournament(stage, world_generator=studio_world_generator, score_calculator=getattr(su, calc), parallelism=spec.get("parallelism", "parallel"), compact=True, print_exceptions=True)
     print("ran", flush=True)
     evaluate_tournament(stage, recursive=True, metric="mean")
     print("evaluated", flush=True)

@@ -317,6 +317,7 @@ function AgentPanel({ data, step, id, onNeg }) {
       ${negs.map((n) => html`<div class="deal"><button class="linkish mono" style="font-size:12px" onClick=${() => onNeg(n.id)}>${n.buyer === id ? 'buy from ' + n.seller : 'sell to ' + n.buyer}</button>
         <span style="color:${n.failed ? '#C2410C' : 'inherit'}">${n.failed ? 'failed' : n.agreement || 'agreed'} · ${n.rounds} rounds</span></div>`)}
       </div>`}
+    ${!negs.length && data.log_level === 'summary' && html`<div class="muted" style="font-size:12px;margin-top:10px">Negotiations are not recorded at the summary log level.</div>`}
   </div>`;
 }
 

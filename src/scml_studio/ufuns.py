@@ -72,11 +72,15 @@ def recorded(world) -> dict[int, dict[str, dict[str, Any]]]:
 
 def record_step(world) -> None:
     """Call right after `world.step()`: the ufuns then belong to the step just simulated."""
+    from .loglevel import level_of
+
     step = int(world.current_step) - 1
-    if step < 0:
+    if step < 0 or level_of(world) != "full":  # ufuns are recorded only at the full log level
         return
     try:
-        recorded(world)[step] = capture(world)
+        got = capture(world)
+        if got:  # worlds without OneShotUFuns (the SCML2020-style std world) have none to record
+            recorded(world)[step] = got
     except Exception:
         pass
 

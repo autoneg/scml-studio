@@ -1,6 +1,7 @@
 // Experiments: what does my agent do in a given situation, compared with a baseline?
 import { useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, href, fmt, shortType, StatusChip, ErrorBox } from '../lib.js';
+import { LogLevelField } from './forms.js';
 
 const ROLES = ['random', 'test', 'baseline'];
 const ROLE_LOOK = { test: ['#1D4ED8', '#1D4ED8', '#fff'], baseline: ['#FFF4EC', '#F59E5B', '#16181D'], random: ['#fff', '#CFCDC4', '#5A5E68'] };
@@ -27,6 +28,7 @@ export function ExperimentBuilder({ preset }) {
   const [sweepVals, setSweepVals] = useState('');
   const [seeds, setSeeds] = useState(5);
   const [steps, setSteps] = useState(50);
+  const [level, setLevel] = useState('full');
   const [jobs, setJobs] = useState('');
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -54,7 +56,7 @@ export function ExperimentBuilder({ preset }) {
     e.preventDefault();
     setErr(null); setBusy(true);
     const spec = {
-      world, year, test: test.trim(), baseline: baseline.trim(), n_steps: +steps, seeds: +seeds,
+      world, year, log_level: level, test: test.trim(), baseline: baseline.trim(), n_steps: +steps, seeds: +seeds,
       context: context || null,
       placement: context ? null : Object.fromEntries(slots.map((r, l) => [String(l), r])),
       opponents: context ? null : opponents,
@@ -127,6 +129,7 @@ export function ExperimentBuilder({ preset }) {
             <label class="field"><span>Steps</span><input class="input" type="number" min="5" value=${steps} onInput=${(e) => setSteps(+e.target.value)} /></label>
             <label class="field"><span>Processes</span><input class="input" type="number" min="1" value=${jobs} placeholder="auto" onInput=${(e) => setJobs(e.target.value)} /></label>
           </div>
+          <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${meta.tracks.find((t) => t.track === world && t.year === year)?.style} steps=${steps} />
           <div style="padding:10px 12px;background:var(--ground);border-radius:8px;font-size:13px">${nCells} setting${nCells > 1 ? 's' : ''} × ${seeds} seeds × 2 (test and baseline) = <b>${nRuns} worlds</b>. Results are saved as each pair finishes, so you can stop and continue later.</div>
         </div>
       </section>

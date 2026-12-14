@@ -26,6 +26,7 @@ import pandas as pd
 
 from . import patches
 from .agents import resolve, user_path_setup, world_class
+from .loglevel import apply as apply_level, level_of as log_level_of
 from .ufuns import load_ufuns, record_step, recorded, save_ufuns
 from .data import WorldData, _normalize_contracts, is_system_agent, level_of, short_type
 
@@ -46,9 +47,10 @@ class RunSpec:
     name: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)  # passed to World.generate
     year: int | None = None  # the SCML year; None (older specs) means 2024
+    log_level: str = "full"  # summary | negotiations | full (see loglevel.py)
 
     def to_dict(self) -> dict[str, Any]:
-        return dict(world=self.world, year=self.year, agents=self.agents, n_steps=self.n_steps, n_processes=self.n_processes, seed=self.seed, name=self.name, extra=self.extra)
+        return dict(world=self.world, year=self.year, log_level=self.log_level, agents=self.agents, n_steps=self.n_steps, n_processes=self.n_processes, seed=self.seed, name=self.name, extra=self.extra)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "RunSpec":
@@ -70,7 +72,9 @@ def build_world(spec: RunSpec, config: dict[str, Any] | None = None):
         config = W.generate(agent_types=types, n_steps=spec.n_steps, n_processes=spec.n_processes, **spec.extra)
     tag = spec.world if spec.year is None else f"{spec.world}{spec.year}"
     name = spec.name or f"{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
-    return W(**config, name=name, no_logs=True)
+    w = W(**config, name=name, no_logs=True)
+    apply_level(w, spec.log_level)
+    return w
 
 
 def _jsonable(x: Any) -> Any:
@@ -349,6 +353,7 @@ def snapshot_world(world, folder: Path | None = None) -> WorldData:
         contracts=contracts,
         negotiations=negs,
         ufuns=dict(recorded(world)),
+        log_level=log_level_of(world),
         info=dict(world.info or {}),
         scores=scores,
         path=str(folder) if folder else None,
@@ -368,7 +373,7 @@ def save_world(world, folder: Path, snapshot: WorldData | None = None, extra_met
         json.dump({k: _jsonable(v) for k, v in (world.info or {}).items()}, f, default=str)
     meta_path = folder / "studio.json"
     if extra_meta is not None or not meta_path.exists():
-        meta = dict(kind="world", name=world.name, world_type=type(world).__name__, n_steps=int(world.n_steps), current_step=int(world.current_step), status="finished" if world.current_step >= world.n_steps else "paused", agents=d.agents, updated=time.time())
+        meta = dict(kind="world", log_level=log_level_of(world), name=world.name, world_type=type(world).__name__, n_steps=int(world.n_steps), current_step=int(world.current_step), status="finished" if world.current_step >= world.n_steps else "paused", agents=d.agents, updated=time.time())
         meta.update(extra_meta or {})
         with open(meta_path, "w") as f:
             json.dump(meta, f, indent=1, default=str)
