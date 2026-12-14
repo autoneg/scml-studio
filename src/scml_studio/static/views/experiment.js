@@ -2,6 +2,7 @@
 import { useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, href, fmt, shortType, StatusChip, ErrorBox } from '../lib.js';
 import { LogLevelField } from './forms.js';
+import { AddAgentFromDisk } from './myagents.js';
 
 const ROLES = ['random', 'test', 'baseline'];
 const ROLE_LOOK = { test: ['#1D4ED8', '#1D4ED8', '#fff'], baseline: ['#FFF4EC', '#F59E5B', '#16181D'], random: ['#fff', '#CFCDC4', '#5A5E68'] };
@@ -16,7 +17,8 @@ const DEFAULT_OPP = { oneshot: ['GreedyOneShotAgent', 'RandDistOneShotAgent', 'E
 
 export function ExperimentBuilder({ preset }) {
   const [{ data: meta, error: metaErr }] = useApi(() => api('/api/meta'), []);
-  const [{ data: mine }] = useApi(() => api('/api/my-agents'), []);
+  const [{ data: mine }, reloadMine] = useApi(() => api('/api/my-agents'), []);
+  const [adding, setAdding] = useState(false);
   const [world, setWorld] = useState(preset.world || 'oneshot');
   const [year, setYear] = useState(preset.year ? +preset.year : 2024);
   const [test, setTest] = useState(preset.test || '');
@@ -89,6 +91,8 @@ export function ExperimentBuilder({ preset }) {
             ${years.map((y) => html`<option value=${y} selected=${y === year}>${y}</option>`)}</select></label>
           <label class="field"><span>Agent: a built-in name, one of your agents (see the Library) or an import path like mypkg.MyAgent</span>
             <input class="input mono" list="agent-list" value=${test} onInput=${(e) => setTest(e.target.value)} placeholder="mypkg.MyAgent" required /></label>
+          ${!adding && html`<button type="button" class="linkish" style="font-size:12px;align-self:flex-start" onClick=${() => setAdding(true)}>+ add an agent from disk</button>`}
+          ${adding && html`<${AddAgentFromDisk} compact=${true} onCancel=${() => setAdding(false)} onAdded=${(e) => { setAdding(false); reloadMine(); const c = e.classes.find((x) => x.family === 'oneshot'); if (c) setTest(c.path); }} />`}
           <label class="field"><span>Baseline to compare against</span>
             <input class="input mono" list="agent-list" value=${baseline} onInput=${(e) => setBaseline(e.target.value)} required /></label>
         </div>

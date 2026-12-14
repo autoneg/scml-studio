@@ -189,7 +189,9 @@ def create_app(state: State | None = None) -> FastAPI:
     def my_agents_action(entry_id: str, action: str):
         try:
             if action == "rescan":
-                return myagents.rescan(entry_id)
+                e = myagents.rescan(entry_id)
+                myagents.refresh()
+                return e
             if action == "snapshot":
                 e = myagents.snapshot(entry_id)
                 user_path_setup()
@@ -357,6 +359,7 @@ def create_app(state: State | None = None) -> FastAPI:
     # ---- tournaments -------------------------------------------------------
     @app.post("/api/tournaments")
     def tournament_create(spec: dict[str, Any] = Body(...)):
+        myagents.refresh()  # names are checked here: see the classes now in your files
         comps = spec.get("competitors") or []
         if spec.get("self_play"):
             if len(comps) != 1:
@@ -403,6 +406,7 @@ def create_app(state: State | None = None) -> FastAPI:
     # ---- experiments -------------------------------------------------------
     @app.post("/api/experiments")
     def experiment_create(spec: dict[str, Any] = Body(...)):
+        myagents.refresh()
         for k in ("test", "baseline"):
             if not spec.get(k):
                 raise HTTPException(400, f"Missing the {k} agent")

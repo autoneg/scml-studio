@@ -27,6 +27,8 @@ from typing import Any
 __all__ = ["registry_path", "load", "roots", "scan", "register", "remove", "snapshot", "rescan", "refresh", "agents_for", "module_names"]
 
 FILE = "my_agents.json"
+# files in a folder of modules that are never imported to look for agents
+SKIP = {"setup.py", "conftest.py", "noxfile.py", "tasks.py"}
 
 
 def _home() -> Path:
@@ -74,7 +76,7 @@ def _layout(path: Path) -> tuple[Path, list[str], bool]:
     if path.is_dir():
         if (path / "__init__.py").exists():
             return path.parent, [path.name], True
-        mods = sorted(p.stem for p in path.glob("*.py") if not p.name.startswith("_"))
+        mods = sorted(p.stem for p in path.glob("*.py") if not p.name.startswith(("_", "test_")) and p.name not in SKIP)
         if not mods:
             raise ValueError(f"{path} has no Python files")
         return path, mods, False
@@ -111,7 +113,9 @@ def _scan_here(path: str) -> dict[str, Any]:
     from scml.scml2020.agent import SCML2020Agent
     from scml.std.agent import StdAgent
 
-    names = list(tops)
+    # in a plain folder, a module whose name is taken elsewhere is left out (and reported);
+    # a single file or a package with such a name cannot be used at all
+    names = [m for m in tops if is_pkg or len(tops) == 1 or m not in {c["module"] for c in clashes}]
     errors: list[dict[str, str]] = []
     if is_pkg:
         try:
@@ -144,7 +148,7 @@ def _scan_here(path: str) -> dict[str, Any]:
             seen.add(full)
             doc = (inspect.getdoc(obj) or "").strip().splitlines()
             classes.append(dict(path=full, name=obj.__qualname__, module=name, family=family, std_agent=issubclass(obj, StdAgent), doc=doc[0][:200] if doc else ""))
-    return dict(path=str(Path(path).expanduser().resolve()), root=str(root), modules=tops, package=is_pkg, classes=classes, errors=errors, clashes=clashes)
+    return dict(path=str(Path(path).expanduser().resolve()), root=str(root), modules=[m for m in tops if m in names], package=is_pkg, classes=classes, errors=errors, clashes=clashes)
 
 
 def scan(path: str, timeout: float = 120) -> dict[str, Any]:
@@ -176,7 +180,7 @@ def _id(path: str) -> str:
 def register(path: str, classes: list[str] | None = None, label: str | None = None, snapshot_of: str | None = None) -> dict[str, Any]:
     """Scan a file or folder and keep the chosen agent classes (all of them by default)."""
     found = scan(path)
-    if found["clashes"]:
+    if found["clashes"] and (found["package"] or len(found["modules"]) == 1):
         c = found["clashes"][0]
         raise ValueError(f"The module name {c['module']!r} is already importable from {c['other']}, so your agent could not be imported by that name. Rename the file, or use 'Save a copy', which gives it a unique name.")
     if not found["classes"]:
