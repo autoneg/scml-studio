@@ -167,6 +167,12 @@ def test_summary_has_exogenous_values(runs: Path, world: str, agents: list[str],
     supply = c[c.seller.astype(str).str.startswith("SELLER")]
     expected = (supply.quantity * supply.unit_price).sum()
     assert sum(map(sum, s["exo_in_value"].values())) == pytest.approx(expected)
+    # a world opened from its log folder gives the same values
+    lw.step(10)
+    live, disk = lw.snapshot().summary(), load_world_folder(lw.folder).summary()
+    for k in ("exo_in_value", "exo_out_value"):
+        assert disk[k] == live[k]
+        assert sum(map(sum, disk[k].values())) > 0
     if procs > 2:
         middle = [a["id"] for a in s["agents"] if a.get("level") == 1]
         assert middle

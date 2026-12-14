@@ -11,9 +11,10 @@ function exoAt(data, id, step) {
   const g = (k) => ((data[k] || {})[id] || [])[step] || 0;
   return { inQ: g('exo_in'), inV: g('exo_in_value'), outQ: g('exo_out'), outV: g('exo_out_value') };
 }
-// does this factory ever get exogenous contracts (std middle levels never do)
+// can this factory get exogenous contracts at all (std middle levels never do)
 function hasExo(data, id) {
-  return ['exo_in', 'exo_out'].some((k) => ((data[k] || {})[id] || []).some((x) => x > 0));
+  const lvl = data.agents.find((a) => a.id === id)?.level;
+  return lvl === null || lvl === undefined || data.n_levels <= 2 || lvl === 0 || lvl === data.n_levels - 1;
 }
 
 export function WorldView({ path, liveId }) {
@@ -144,7 +145,7 @@ function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg }) {
       <section class="card grow" aria-label="Supply chain">
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:8px">
           <h1 style="font-size:18px">Who trades with whom at step ${step + 1}</h1>
-          <span class="muted" style="font-size:13px">Line width = quantity signed. Circle size = score so far. Orange ring = shortfall this step. Bars = exogenous contract value (<span style="color:${EXO_IN}">■</span> bought from SELLER, <span style="color:${EXO_OUT}">■</span> sold to BUYER). Click a factory.</span>
+          <span class="muted" style="font-size:13px">Line width = quantity signed. Circle size = score so far. Orange ring = shortfall this step. Bars = exogenous contract value (<span style="color:${EXO_IN}">■</span> bought from SELLER, <span style="color:${EXO_OUT}">■</span> sold to BUYER; each colour on its own scale). Click a factory.</span>
           <div style="margin-left:auto;display:flex;gap:6px" role="group" aria-label="Edges">
             <button class=${'btn small' + (mode === 'step' ? ' primary' : '')} onClick=${() => setMode('step')}>This step</button>
             <button class=${'btn small' + (mode === 'cumulative' ? ' primary' : '')} onClick=${() => setMode('cumulative')}>Up to this step</button>
@@ -185,7 +186,8 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
   // per-factory exogenous value (step or cumulative), one shared scale for every bar
   const exoV = {};
   factories.forEach((a) => { exoV[a.id] = { in: val((data.exo_in_value || {})[a.id] || []), out: val((data.exo_out_value || {})[a.id] || []) }; });
-  const maxV = Math.max(1, ...Object.values(exoV).flatMap((v) => [v.in, v.out]));
+  // one scale per side: output prices are several times input prices, so a single scale would flatten the input bars
+  const maxV = { in: Math.max(1, ...Object.values(exoV).map((v) => v.in)), out: Math.max(1, ...Object.values(exoV).map((v) => v.out)) };
   const BAR = 52;
   const score = (id) => { const s = data.per[id]?.score; return s ? s[step] : null; };
   const midY = H / 2;
@@ -200,17 +202,17 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
       const touch = s === selected || b === selected;
       return html`<line x1=${pos[s].x} y1=${pos[s].y} x2=${pos[b].x} y2=${pos[b].y} stroke=${touch ? '#16181D' : '#1D4ED8'} stroke-opacity=${touch ? 0.85 : 0.25} stroke-width=${(1 + 7 * q / maxQ).toFixed(1)} stroke-linecap="round"><title>${s} → ${b}: ${q} units</title></line>`;
     })}
-    <rect x="20" y=${midY - 50} width="80" height="100" rx="10" fill="#EEF2FF" stroke="#7DA2FF" />
-    <g><title>SELLER supplied ${exoIn} units worth ${money(exoInV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
+    <g><rect x="20" y=${midY - 50} width="80" height="100" rx="10" fill="#EEF2FF" stroke="#7DA2FF" />
+    <title>SELLER supplied ${exoIn} units worth ${money(exoInV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
     <text x="60" y=${midY - 22} text-anchor="middle" font-size="12" font-weight="600" fill="#16181D">SELLER</text>
     <text x="60" y=${midY - 2} text-anchor="middle" font-size="12" class="mono" fill="#16181D">${exoIn} u</text>
-    <text x="60" y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_IN}>$${money(exoInV)}</text>
+    <text x="60" y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_IN}>${money(exoInV)}</text>
     <text x="60" y=${midY + 33} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
-    <rect x=${W - 100} y=${midY - 50} width="80" height="100" rx="10" fill="#FFF4EC" stroke="#F59E5B" />
-    <g><title>BUYER bought ${exoOut} units worth ${money(exoOutV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
+    <g><rect x=${W - 100} y=${midY - 50} width="80" height="100" rx="10" fill="#FFF4EC" stroke="#F59E5B" />
+    <title>BUYER bought ${exoOut} units worth ${money(exoOutV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
     <text x=${W - 60} y=${midY - 22} text-anchor="middle" font-size="12" font-weight="600" fill="#16181D">BUYER</text>
     <text x=${W - 60} y=${midY - 2} text-anchor="middle" font-size="12" class="mono" fill="#16181D">${exoOut} u</text>
-    <text x=${W - 60} y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_OUT}>$${money(exoOutV)}</text>
+    <text x=${W - 60} y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_OUT}>${money(exoOutV)}</text>
     <text x=${W - 60} y=${midY + 33} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
     ${factories.map((a) => {
       const p = pos[a.id]; if (!p) return null;
@@ -230,7 +232,7 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
         <circle cx=${p.x} cy=${p.y} r=${r} fill=${bankrupt ? '#B9BCC6' : colors[a.type]} stroke=${isSel ? '#16181D' : '#fff'} stroke-width=${isSel ? 3 : 1.5} />
         <text x=${bx} y=${p.y + (bars.length ? 1 : 4)} text-anchor=${leftSide ? 'end' : 'start'} font-size="11" class="mono" fill="#16181D">${a.id}</text>
         ${bars.map(([k, c], i) => {
-          const w = Math.max(2, BAR * ev[k] / maxV), y = p.y + 5 + i * 6;
+          const w = Math.max(2, BAR * ev[k] / maxV[k]), y = p.y + 5 + i * 6;
           return html`<rect x=${dir < 0 ? bx - w : bx} y=${y} width=${w.toFixed(1)} height="4" rx="1" fill=${c} fill-opacity="0.85" />
             <text x=${bx + dir * (w + 4)} y=${y + 4.5} text-anchor=${leftSide ? 'end' : 'start'} font-size="9" class="mono" fill=${c}>${money(ev[k])}</text>`;
         })}
@@ -304,8 +306,8 @@ function AgentPanel({ data, step, id, onNeg }) {
     <${LineChart} series=${[{ values: p.score || [], color: '#1D4ED8' }]} height=${60} cursor=${step} label=${`Score of ${id}`} />
     ${p.balance && html`<div class="label" style="margin-top:8px">Balance</div><${LineChart} series=${[{ values: p.balance, color: '#0F766E' }]} height=${50} cursor=${step} label=${`Balance of ${id}`} />`}
     <div style="font-weight:600;margin:12px 0 4px">At step ${step + 1}</div>
-    ${exoIn > 0 && html`<div class="deal" title="Exogenous supply bought from SELLER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_IN}"></span>exogenous supply</span><span>${exoIn} u${unit(exoIn, exo.inV)} = <b>${money(exo.inV)}</b></span></div>`}
-    ${exoOut > 0 && html`<div class="deal" title="Exogenous sale to BUYER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_OUT}"></span>exogenous sale</span><span>${exoOut} u${unit(exoOut, exo.outV)} = <b>${money(exo.outV)}</b></span></div>`}
+    ${exoIn > 0 && html`<div class="deal" title="Exogenous supply bought from SELLER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_IN}"></span>exogenous supply</span><span>${exoIn} u${unit(exoIn, exo.inV)} = ${money(exo.inV)}</span></div>`}
+    ${exoOut > 0 && html`<div class="deal" title="Exogenous sale to BUYER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_OUT}"></span>exogenous sale</span><span>${exoOut} u${unit(exoOut, exo.outV)} = ${money(exo.outV)}</span></div>`}
     ${anyExo && !exoIn && !exoOut && html`<div class="deal muted"><span>exogenous</span><span>none this step</span></div>`}
     ${!anyExo && html`<div class="deal muted"><span>exogenous</span><span>none (middle of the chain)</span></div>`}
     ${deals.map((d) => html`<div class="deal"><span>${d.dir} ${d.partner}</span><span>${d.q} u${d.price !== null && d.price !== undefined ? ` @ ${fmt(d.price, 1)}` : ''}</span></div>`)}
