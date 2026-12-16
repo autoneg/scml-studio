@@ -2,23 +2,23 @@
 import { useEffect, useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, shortType, ErrorBox } from '../lib.js';
 import { AddAgentFromDisk } from './myagents.js';
+import { ParamsEditor, changedParams, useParams, valueText } from './params.js';
 
 const TRACK_NAMES = { oneshot: 'OneShot', std: 'Standard' };
 const lastPart = (p) => (p || '').split('.').pop();
 
-// The default year of a track: the newest one that is not in the future (scml ships next years' rules too).
-function defaultYear(tracks, track) {
-  const ys = tracks.filter((t) => t.track === track).map((t) => t.year).sort((a, b) => a - b);
-  const now = new Date().getFullYear();
-  return [...ys].reverse().find((y) => y <= now) ?? ys[ys.length - 1];
-}
+// The year of a new run unless another is chosen (2027; the server decides).
+const defaultYear = (meta, track) => meta.new_year[track];
+
+// The year's own value of a world parameter, to show in an empty field.
+export const yearDefault = (specs, name) => { const p = (specs || []).find((x) => x.name === name); return p && p.default !== null ? valueText(p.default) : 'the year\'s rules'; };
 
 // Track + year selects. Changing either keeps the chosen agents while the agent family stays the same.
 function TrackYear({ meta, track, year, onChange }) {
   const ofTrack = meta.tracks.filter((t) => t.track === track).sort((a, b) => b.year - a.year);
   const tracks = [...new Set(meta.tracks.map((t) => t.track))];
   return html`<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
-    <label class="field"><span>Track</span><select class="input" onChange=${(e) => { const t = e.target.value; const ys = meta.tracks.filter((x) => x.track === t).map((x) => x.year); onChange(t, ys.includes(year) ? year : defaultYear(meta.tracks, t)); }}>
+    <label class="field"><span>Track</span><select class="input" onChange=${(e) => { const t = e.target.value; const ys = meta.tracks.filter((x) => x.track === t).map((x) => x.year); onChange(t, ys.includes(year) ? year : defaultYear(meta, t)); }}>
       ${tracks.map((t) => html`<option value=${t} selected=${t === track}>${TRACK_NAMES[t] || t}</option>`)}</select></label>
     <label class="field"><span>SCML year (world rules and background agents)</span><select class="input" onChange=${(e) => onChange(track, +e.target.value)}>
       ${ofTrack.map((t) => html`<option value=${t.year} selected=${t.year === year}>${t.year}${t.style === 'scml2020' ? ' · SCML2020-style world' : ''}</option>`)}</select></label>
@@ -40,7 +40,7 @@ export function LogLevelField({ levels, level, setLevel, style, steps, note = ''
   const kb = KB_PER_STEP[style]?.[level];
   return html`<div class="field"><span>Log level (what is saved for later viewing)</span>
     <div class="toggles" role="radiogroup">${levels.map((l) => html`<button type="button" role="radio" aria-checked=${l === level} class=${'toggle' + (l === level ? ' on' : '')} onClick=${() => setLevel(l)}>${l}</button>`)}</div>
-    <span class="muted" style="font-size:12px">${LEVEL_TEXT[level]}${kb && +steps > 0 ? ` About ${size(kb * steps)} per world of ${steps} steps.` : ''}${style === 'scml2020' && level === 'full' ? ' SCML2020-style worlds have no utility functions to record.' : ''}${note}</span>
+    <span class="muted" style="font-size:12px">${LEVEL_TEXT[level]}${kb && +steps > 0 ? ` About ${size(kb * steps)} per world of ${steps} steps.` : kb ? ` About ${size(kb)} per step of each world.` : ''}${style === 'scml2020' && level === 'full' ? ' SCML2020-style worlds have no utility functions to record.' : ''}${note}</span>
   </div>`;
 }
 
@@ -50,7 +50,7 @@ const defaultsOf = (meta, track, year) => meta.tracks.find((t) => t.track === tr
 // Everything a form needs to know about its track and year.
 function useTrack(meta, preset) {
   const track0 = preset.world || 'oneshot';
-  const year0 = preset.year ? +preset.year : meta ? defaultYear(meta.tracks, track0) : null;
+  const year0 = preset.year ? +preset.year : meta ? defaultYear(meta, track0) : null;
   const [sel, setSel] = useState(null);
   const cur = sel || (meta ? { track: track0, year: year0 } : null);
   return [cur, (t, y, keep) => setSel({ track: t, year: y, keep })];
@@ -161,8 +161,10 @@ function useAgentsState(meta, preset) {
 export function NewWorld({ preset }) {
   const [{ data: meta, error }] = useApi(() => api('/api/meta'), []);
   const s = useAgentsState(meta, preset);
-  const [steps, setSteps] = useState(50);
-  const [levels, setLevels] = useState(2);
+  const [steps, setSteps] = useState('');
+  const [levels, setLevels] = useState('');
+  const [extra, setExtra] = useState({});
+  const [{ data: specs, error: specsErr }] = useParams(s.ty?.track, s.ty?.year);
   const [seed, setSeed] = useState('');
   const [level, setLevel] = useState('full');
   const [busy, setBusy] = useState(false);
@@ -172,7 +174,7 @@ export function NewWorld({ preset }) {
   const create = async (agents) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api('/api/live', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, agents, n_steps: +steps, n_processes: +levels, seed: seed === '' ? null : +seed } });
+      const r = await api('/api/live', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, agents, n_steps: steps === '' ? null : +steps, n_processes: levels === '' ? null : +levels, extra: changedParams(extra, specs?.world || []), seed: seed === '' ? null : +seed } });
       go('/live', { id: r.id });
     } catch (ex) { setErr(ex); setBusy(false); }
   };
@@ -185,10 +187,13 @@ export function NewWorld({ preset }) {
       <div class="field"><span class="muted" style="font-size:12px">${s.selfPlay ? 'The agent every factory runs (pick one, or press ⟳ on any agent to start right away)' : 'Agents (factories are assigned these types at random). ⟳ starts a self-play world with that agent alone.'}</span>
         <${AgentPicker} track=${s.ty.track} year=${s.ty.year} chosen=${s.chosen} setChosen=${s.setChosen} single=${s.selfPlay} onSelfPlay=${busy ? null : (v) => create([v])} selfPlayVerb="Run a self-play world" /></div>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
-        <label class="field"><span>Steps</span><input class="input" type="number" min="2" value=${steps} onInput=${(e) => setSteps(e.target.value)} /></label>
-        <label class="field"><span>Production levels</span><input class="input" type="number" min="2" max="6" value=${levels} onInput=${(e) => setLevels(e.target.value)} /></label>
+        <label class="field"><span>Steps</span><input class="input" type="number" min="2" value=${steps} placeholder=${yearDefault(specs?.world, 'n_steps')} onInput=${(e) => setSteps(e.target.value)} /></label>
+        <label class="field"><span>Production levels</span><input class="input" type="number" min="2" max="6" value=${levels} placeholder=${yearDefault(specs?.world, 'n_processes')} onInput=${(e) => setLevels(e.target.value)} /></label>
         <label class="field"><span>Seed (optional)</span><input class="input" type="number" value=${seed} onInput=${(e) => setSeed(e.target.value)} placeholder="random" /></label>
       </div>
+      <${ErrorBox} error=${specsErr} />
+      ${specs && html`<${ParamsEditor} title="World parameters" specs=${specs.world} values=${extra} setValues=${setExtra} hide=${['n_steps', 'n_processes']}
+        note=${`Everything scml accepts for an SCML ${s.ty.year} world. What you leave alone follows that year's rules.`} />`}
       <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${styleOf(meta, s.ty.track, s.ty.year)} steps=${steps} />
       <${ErrorBox} error=${err} />
       <button class="btn primary" style="align-self:flex-start" type="submit" disabled=${busy || !s.chosen.length}>${busy ? 'Creating…' : s.selfPlay ? 'Create self-play world' : 'Create world'}</button>
@@ -201,7 +206,10 @@ export function NewTournament({ preset }) {
   const s = useAgentsState(meta, preset);
   const [configs, setConfigs] = useState(3);
   const [runs, setRuns] = useState(1);
-  const [steps, setSteps] = useState(30);
+  const [steps, setSteps] = useState('');
+  const [extra, setExtra] = useState({});
+  const [tparams, setTparams] = useState({});
+  const [{ data: specs, error: specsErr }] = useParams(s.ty?.track, s.ty?.year);
   const [parallel, setParallel] = useState('parallel');
   const [level, setLevel] = useState('full');
   const [busy, setBusy] = useState(false);
@@ -211,7 +219,7 @@ export function NewTournament({ preset }) {
   const start = async (competitors, selfPlay) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api('/api/tournaments', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, competitors, self_play: selfPlay, n_configs: +configs, n_runs_per_world: +runs, n_steps: +steps, parallelism: parallel } });
+      const r = await api('/api/tournaments', { method: 'POST', body: { world: s.ty.track, year: s.ty.year, log_level: level, competitors, self_play: selfPlay, n_configs: +configs, n_runs_per_world: +runs, n_steps: steps === '' ? null : +steps, extra: changedParams(extra, specs?.tournament_world || []), tournament_params: changedParams(tparams, specs?.tournament || []), parallelism: parallel } });
       go('/tournament', { path: r.path });
     } catch (ex) { setErr(ex); setBusy(false); }
   };
@@ -227,10 +235,15 @@ export function NewTournament({ preset }) {
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
         <label class="field"><span>Configurations</span><input class="input" type="number" min="1" value=${configs} onInput=${(e) => setConfigs(e.target.value)} /></label>
         <label class="field"><span>Runs per world</span><input class="input" type="number" min="1" value=${runs} onInput=${(e) => setRuns(e.target.value)} /></label>
-        <label class="field"><span>Steps</span><input class="input" type="number" min="5" value=${steps} onInput=${(e) => setSteps(e.target.value)} /></label>
+        <label class="field"><span>Steps</span><input class="input" type="number" min="5" value=${steps} placeholder=${yearDefault(specs?.tournament_world, 'n_steps')} onInput=${(e) => setSteps(e.target.value)} /></label>
         <label class="field"><span>Run worlds</span><select class="input" onChange=${(e) => setParallel(e.target.value)}>
           <option value="parallel" selected=${parallel === 'parallel'}>in parallel</option><option value="serial" selected=${parallel === 'serial'}>one at a time</option></select></label>
       </div>
+      <${ErrorBox} error=${specsErr} />
+      ${specs && html`<${ParamsEditor} title="Tournament parameters" specs=${specs.tournament} values=${tparams} setValues=${setTparams} hide=${['n_configs', 'n_runs_per_world', 'parallelism']}
+        note="Everything scml's tournament accepts: background agents, competitors per world, time limits…" />
+        <${ParamsEditor} title="World parameters" specs=${specs.tournament_world} values=${extra} setValues=${setExtra} hide=${['n_steps']}
+        note=${`Applied to every world of the tournament. What you leave alone follows the SCML ${s.ty.year} rules.`} />`}
       <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${styleOf(meta, s.ty.track, s.ty.year)} steps=${steps} note=" A tournament runs many worlds (configurations × assignments × runs)." />
       <${ErrorBox} error=${err} />
       <button class="btn primary" style="align-self:flex-start" type="submit" disabled=${busy || !ok}>${busy ? 'Starting…' : s.selfPlay ? 'Start self-play tournament' : 'Start tournament'}</button>

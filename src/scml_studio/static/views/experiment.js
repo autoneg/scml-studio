@@ -1,9 +1,12 @@
 // Experiments: what does my agent do in a given situation, compared with a baseline?
-import { useState } from '../vendor/preact-htm.js';
+import { useEffect, useState } from '../vendor/preact-htm.js';
 import { html, api, useApi, go, href, fmt, shortType, StatusChip, ErrorBox } from '../lib.js';
 import { LogLevelField } from './forms.js';
+import { ParamsEditor, changedParams, useParams } from './params.js';
 import { AddAgentFromDisk } from './myagents.js';
 
+// decided by the placement (see experiments.py)
+const PLACED = ['agent_params', 'agent_processes', 'random_agent_types', 'n_agents_per_process', 'n_processes', 'name', 'id'];
 const ROLES = ['random', 'test', 'baseline'];
 const ROLE_LOOK = { test: ['#1D4ED8', '#1D4ED8', '#fff'], baseline: ['#FFF4EC', '#F59E5B', '#16181D'], random: ['#fff', '#CFCDC4', '#5A5E68'] };
 const SLIDERS = [
@@ -20,13 +23,17 @@ export function ExperimentBuilder({ preset }) {
   const [{ data: mine }, reloadMine] = useApi(() => api('/api/my-agents'), []);
   const [adding, setAdding] = useState(false);
   const [world, setWorld] = useState(preset.world || 'oneshot');
-  const [year, setYear] = useState(preset.year ? +preset.year : 2024);
+  const [year, setYear] = useState(preset.year ? +preset.year : null);
   const [test, setTest] = useState(preset.test || '');
   const [baseline, setBaseline] = useState(preset.baseline || (world === 'std' ? 'GreedyStdAgent' : 'GreedyOneShotAgent'));
   const [context, setContext] = useState(world === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext');
   const [slots, setSlots] = useState([['test', 'random', 'random', 'random'], ['random', 'random', 'random', 'random']]);
   const [opponents, setOpponents] = useState(DEFAULT_OPP[world]);
   const [profile, setProfile] = useState({});
+  const [extra, setExtra] = useState({});
+  const [{ data: specs }] = useParams(world, year);
+  // the default year comes from the server, and most scml contexts only build 2024 worlds
+  useEffect(() => { if (meta && year === null) pickYear(meta, world, meta.new_year[world], context); }, [meta]);
   const [sweepVar, setSweepVar] = useState('');
   const [sweepVals, setSweepVals] = useState('');
   const [seeds, setSeeds] = useState(5);
@@ -36,8 +43,14 @@ export function ExperimentBuilder({ preset }) {
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  function pickYear(m, w, y, ctx) {
+    setYear(y);
+    const cs = m.contexts[w] || [];
+    if (ctx && y !== 2024 && !cs.find((c) => c.cls === ctx)?.any_year) setContext('');
+  }
+
   if (metaErr) return html`<main class="page"><${ErrorBox} error=${metaErr} /></main>`;
-  if (!meta) return html`<main class="page"><div class="empty">Loading…</div></main>`;
+  if (!meta || year === null) return html`<main class="page"><div class="empty">Loading…</div></main>`;
   const agents = meta.agents[world] || [];
   const contexts = meta.contexts[world] || [];
   // experiments need OneShot or 2024+ Std worlds (scml contexts and agent swapping do not support the SCML2020-style world)
@@ -49,7 +62,8 @@ export function ExperimentBuilder({ preset }) {
   const changeWorld = (w) => {
     setWorld(w); setOpponents(DEFAULT_OPP[w]);
     const ys = meta.tracks.filter((t) => t.track === w && t.style !== 'scml2020').map((t) => t.year);
-    if (!ys.includes(year)) setYear(ys.includes(2024) ? 2024 : Math.max(...ys)); setContext(w === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext');
+    const ctx = w === 'std' ? 'StrongSupplierStdContext' : 'StrongSupplierContext';
+    setContext(ctx); pickYear(meta, w, ys.includes(year) ? year : meta.new_year[w], ctx);
     setBaseline(w === 'std' ? 'GreedyStdAgent' : 'GreedyOneShotAgent');
   };
   const cycle = (l, i) => { const s = slots.map((r) => r.slice()); s[l][i] = ROLES[(ROLES.indexOf(s[l][i]) + 1) % 3]; setSlots(s); };
@@ -64,6 +78,7 @@ export function ExperimentBuilder({ preset }) {
       placement: context ? null : Object.fromEntries(slots.map((r, l) => [String(l), r])),
       opponents: context ? null : opponents,
       profile: Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== 1)),
+      extra: changedParams(extra, specs?.world || []),
       sweep: sweepVar && values.length ? { var: sweepVar.trim(), values } : null,
       jobs: jobs ? +jobs : null,
     };
@@ -87,7 +102,7 @@ export function ExperimentBuilder({ preset }) {
         <div class="card stack" style="gap:10px"><h2>1 · Agent under test</h2>
           <label class="field"><span>World</span><select class="input" onChange=${(e) => changeWorld(e.target.value)}>
             ${meta.worlds.map((w) => html`<option value=${w} selected=${w === world}>${w === 'oneshot' ? 'OneShot' : 'Standard'}</option>`)}</select></label>
-          <label class="field"><span>SCML year</span><select class="input" onChange=${(e) => { const y = +e.target.value; setYear(y); if (context && !(y === 2024 || contexts.find((c) => c.cls === context)?.any_year)) setContext(''); }}>
+          <label class="field"><span>SCML year</span><select class="input" onChange=${(e) => pickYear(meta, world, +e.target.value, context)}>
             ${years.map((y) => html`<option value=${y} selected=${y === year}>${y}</option>`)}</select></label>
           <label class="field"><span>Agent: a built-in name, one of your agents (see the Library) or an import path like mypkg.MyAgent</span>
             <input class="input mono" list="agent-list" value=${test} onInput=${(e) => setTest(e.target.value)} placeholder="mypkg.MyAgent" required /></label>
@@ -128,13 +143,16 @@ export function ExperimentBuilder({ preset }) {
       <section class="stack" style="flex:1 1 340px;min-width:0">
         <div class="card stack" style="gap:10px"><h2>5 · Sweep and repeat</h2>
           <p class="sub" style="margin:0">Optionally vary one world parameter. Leave empty to run one setting.</p>
-          <label class="field"><span>Parameter</span><input class="input mono" value=${sweepVar} onInput=${(e) => setSweepVar(e.target.value)} placeholder="exogenous_supply_predictability" /></label>
+          <datalist id="param-list">${(specs?.world || []).filter((p) => !p.fixed).map((p) => html`<option value=${p.name}>${p.group}</option>`)}</datalist>
+          <label class="field"><span>Parameter</span><input class="input mono" list="param-list" value=${sweepVar} onInput=${(e) => setSweepVar(e.target.value)} placeholder="exogenous_supply_predictability" /></label>
           <label class="field"><span>Values, comma separated</span><input class="input mono" value=${sweepVals} onInput=${(e) => setSweepVals(e.target.value)} placeholder="0.5, 0.7, 0.9" /></label>
           <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
             <label class="field"><span>Seeds</span><input class="input" type="number" min="1" value=${seeds} onInput=${(e) => setSeeds(Math.max(1, +e.target.value || 1))} /></label>
             <label class="field"><span>Steps</span><input class="input" type="number" min="5" value=${steps} onInput=${(e) => setSteps(+e.target.value)} /></label>
             <label class="field"><span>Processes</span><input class="input" type="number" min="1" value=${jobs} placeholder="auto" onInput=${(e) => setJobs(e.target.value)} /></label>
           </div>
+          ${specs && html`<${ParamsEditor} title="World parameters" specs=${specs.world} values=${extra} setValues=${setExtra} hide=${['n_steps', ...PLACED]}
+            note=${'The same for every world of the experiment. What you leave alone follows the ' + (context ? 'situation chosen above' : `SCML ${year} rules`) + '.'} />`}
           <${LogLevelField} levels=${meta.log_levels} level=${level} setLevel=${setLevel} style=${meta.tracks.find((t) => t.track === world && t.year === year)?.style} steps=${steps} />
           <div style="padding:10px 12px;background:var(--ground);border-radius:8px;font-size:13px">${nCells} setting${nCells > 1 ? 's' : ''} × ${seeds} seeds × 2 (test and baseline) = <b>${nRuns} worlds</b>. Results are saved as each pair finishes, so you can stop and continue later.</div>
         </div>

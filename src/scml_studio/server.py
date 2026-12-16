@@ -19,15 +19,15 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, loglevel, myagents, views
-from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks, user_path_setup
+from . import __version__, loglevel, myagents, params, views
+from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, new_year, track_info, tracks, user_path_setup
 from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
 from .experiments import CONTEXTS, ExperimentRun, context_takes_year, experiment_summary
 from .library import Library, classify
 from .live import LiveWorld, RunSpec, SwitchRefused, snapshot_world
 from .ufuns import capture, recorded
-from .tournaments import TournamentRun, tournament_summary
+from .tournaments import TournamentRun, tournament_args, tournament_summary
 
 STATIC = Path(__file__).parent / "static"
 
@@ -137,7 +137,8 @@ def create_app(state: State | None = None) -> FastAPI:
             home=str(st.home),
             worlds=sorted(WORLDS),
             agents={k: builtin_agents(k) for k in WORLDS},
-            default_year=DEFAULT_YEAR,
+            default_year=DEFAULT_YEAR,  # what a saved spec without a year means
+            new_year={k: new_year(k) for k in WORLDS},  # what a new run uses unless told otherwise
             log_levels=list(loglevel.LEVELS),
             tracks=[{k: t[k] for k in ("track", "year", "label", "style", "defaults")} for t in tracks()],
             contexts={k: [dict(name=n, cls=c, any_year=context_takes_year(k, c)) for n, c in v] for k, v in CONTEXTS.items()},
@@ -157,6 +158,26 @@ def create_app(state: State | None = None) -> FastAPI:
         return dict(track=track, year=t["year"], label=t["label"], style=t["style"], defaults=t["defaults"],
                     builtin=builtin_agents(track, t["year"]), scml_agents=st.catalog.for_track(track, t["style"]),
                     my_agents=myagents.agents_for(t["style"]))
+
+    @app.get("/api/params")
+    def parameters(track: str = "oneshot", year: int | None = None):
+        """Every parameter scml accepts for this track and year: of a world, a tournament, and a tournament's worlds."""
+        try:
+            return params.describe(track, year if year is not None else new_year(track))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    def _new_spec(spec: dict[str, Any]) -> dict[str, Any]:
+        """A spec for a new run: its year filled in and typed parameter values read."""
+        spec = dict(spec)
+        kind = spec.setdefault("world", "oneshot")
+        if spec.get("year") in (None, ""):
+            spec["year"] = new_year(kind)
+        d = params.describe(kind, spec["year"])
+        for key, known in (("extra", d["world"]), ("tournament_params", d["tournament"])):
+            if spec.get(key):
+                spec[key] = params.clean(known, spec[key])
+        return spec
 
     # ---- named view presets of the World graph --------------------------------
     @app.get("/api/view-presets")
@@ -270,6 +291,8 @@ def create_app(state: State | None = None) -> FastAPI:
     def live_create(spec: dict[str, Any] = Body(...)):
         myagents.refresh()  # read your agents' files again: new worlds use your latest edits
         try:
+            spec = _new_spec(spec)
+            spec["agents"] = spec.get("agents") or track_info(spec["world"], spec["year"])["defaults"]
             spec = dict(spec, log_level=loglevel.check(spec.get("log_level")))
             lw = LiveWorld.create(RunSpec.from_dict(spec), st.home / "runs")
         except Exception as e:
@@ -402,13 +425,10 @@ def create_app(state: State | None = None) -> FastAPI:
                 raise HTTPException(400, "A self-play tournament has exactly one agent")
         elif len(comps) < 2:
             raise HTTPException(400, "Choose at least two competitors (or run a self-play tournament)")
-        from .agents import resolve
-
-        try:  # fail fast on an unknown year or agent, before a process is started
-            track_info(spec.get("world", "oneshot"), spec.get("year"))
+        try:  # fail fast on an unknown year, agent or parameter, before a process is started
+            spec = _new_spec(spec)
             loglevel.check(spec.get("log_level"))
-            for c in comps:
-                resolve(c, spec.get("world", "oneshot"), spec.get("year"))
+            tournament_args(spec)
         except Exception as e:
             raise HTTPException(400, str(e)) from e
         t = TournamentRun.create(spec, st.home / "tournaments")
@@ -448,7 +468,7 @@ def create_app(state: State | None = None) -> FastAPI:
                 raise HTTPException(400, f"Missing the {k} agent")
         # fail fast on bad agent names, before a process is started
         from .agents import resolve
-        from .experiments import check_year
+        from .experiments import check_params, check_year
 
         try:
             loglevel.check(spec.get("log_level"))
@@ -456,7 +476,9 @@ def create_app(state: State | None = None) -> FastAPI:
             raise HTTPException(400, str(e)) from e
 
         try:
+            spec = _new_spec(spec)
             check_year(spec)
+            check_params(spec)
             for k in ("test", "baseline"):
                 resolve(spec[k], spec.get("world", "oneshot"), spec.get("year"))
             for o in spec.get("opponents") or []:

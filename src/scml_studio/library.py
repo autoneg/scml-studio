@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .data import is_world_folder
-from .tournaments import find_stage
+from .tournaments import find_stage, find_stages, is_finished
 
 __all__ = ["home", "Library", "classify"]
 
@@ -60,15 +60,13 @@ def describe(p: Path, kind: str) -> dict[str, Any]:
             item.update(detail="scml log folder", status="finished")
     elif kind == "tournament":
         spec = _read(p / "studio-tournament.json")
-        stage = find_stage(p)
-        done = len(list(stage.glob("*/results.json"))) if stage else 0
-        exp = None
-        if stage and (stage / "assigned_configs.json").exists():
-            try:
-                exp = len(_read(stage / "assigned_configs.json"))
-            except Exception:
-                exp = None
-        finished = bool(stage and (stage / "scores.csv").exists())
+        stages = find_stages(p)
+        done = sum(len(list(x.glob("*/results.json"))) for x in stages)
+        try:
+            exp = sum(len(_read(x / "assigned_configs.json")) for x in stages) or None
+        except Exception:
+            exp = None
+        finished = is_finished(p)
         item.update(detail=(f"{spec.get('world', '')} · {len(spec.get('competitors', []))} competitors" if spec else "scml tournament"), progress=f"{done} / {exp if exp is not None else '?'} worlds", status="finished" if finished else "stopped")
     elif kind == "experiment":
         spec = _read(p / "studio-experiment.json")

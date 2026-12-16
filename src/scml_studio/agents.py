@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import pkgutil
 from functools import lru_cache
 from typing import Any
 
-__all__ = ["builtin_agents", "resolve", "world_class", "WORLDS", "DEFAULT_YEAR", "tracks", "track_info", "years", "user_path_setup", "child_env"]
+__all__ = ["builtin_agents", "resolve", "world_class", "WORLDS", "DEFAULT_YEAR", "NEW_YEAR", "new_year", "tracks", "track_info", "years", "user_path_setup", "child_env"]
 
 
 def user_path_setup() -> None:
@@ -47,6 +48,15 @@ WORLDS: dict[str, tuple[str, str, str]] = {
     "std": ("scml.std.world.SCML2024StdWorld", "scml.std.agents", "scml.std.agent.StdAgent"),
 }
 DEFAULT_YEAR = 2024
+NEW_YEAR = 2027  # what a new world, tournament or experiment uses when no year is chosen
+
+
+def new_year(kind: str) -> int:
+    """The year of a new run when none is given: SCML 2027 (the newest one if the installed scml lacks it)."""
+    ys = years(kind)
+    return NEW_YEAR if NEW_YEAR in ys or not ys else ys[-1]
+
+
 TRACK_LABELS = {"oneshot": "OneShot", "std": "Standard"}
 
 
@@ -140,12 +150,25 @@ def builtin_agents(kind: str, year: int | None = None) -> list[dict[str, str]]:
     """The agents shipped with scml for this track (and year), as {name, path}."""
     t = track_info(kind, year)
     mod = importlib.import_module(t["module"])
-    base = _import(t["base"])
-    out = []
+    # 2024+ std worlds run any OneShotAgent, and scml exports some of those among its std agents
+    base = _import("scml.oneshot.agent.OneShotAgent" if t["style"] != "scml2020" else t["base"])
+    found: dict[str, type] = {}
     for name in getattr(mod, "__all__", dir(mod)):
-        obj = getattr(mod, name, None)
+        found[name] = getattr(mod, name, None)  # type: ignore[assignment]
+    if t["style"] != "scml2020":
+        # agents defined in the package but not exported (e.g. the pretrained RL agent, imported on demand)
+        for m in pkgutil.iter_modules(getattr(mod, "__path__", []), mod.__name__ + "."):
+            try:
+                sub = importlib.import_module(m.name)
+            except ImportError:  # needs an optional package
+                continue
+            for name, obj in vars(sub).items():
+                if inspect.isclass(obj) and obj.__module__ == m.name and not name.startswith("_"):
+                    found.setdefault(name, obj)
+    out = []
+    for name, obj in found.items():
         if inspect.isclass(obj) and issubclass(obj, base) and obj is not base and not inspect.isabstract(obj):
-            if name.startswith(("Placeholder", "Test")):
+            if name.startswith(("Placeholder", "StdPlaceholder", "Test")):  # they raise when called: not for playing
                 continue
             out.append(dict(name=name, path=f"{obj.__module__}.{obj.__qualname__}"))
     return sorted(out, key=lambda d: d["name"])

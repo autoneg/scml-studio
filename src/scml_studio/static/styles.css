@@ -151,3 +151,13 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; overflow: c
 .view-pick { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
 .view-pick select, .view-pick input { font-size: 13px; color: #16181D; padding: 3px 4px; }
 .view-presets { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+
+/* parameter editor (views/params.js) */
+.params { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.params-list { max-height: 460px; overflow: auto; border-top: 1px solid var(--line-soft); }
+.param { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: flex-start; padding: 8px; border-bottom: 1px solid var(--line-soft); }
+.param.changed { background: var(--blue-soft); border-radius: 6px; }
+.param-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; font-size: 12px; overflow-wrap: anywhere; }
+.param-text label { font-size: 13px; }
+.param-input { flex: 0 1 260px; min-width: 180px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.param-input .input { width: 100%; }

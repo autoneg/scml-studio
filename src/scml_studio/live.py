@@ -27,6 +27,7 @@ import pandas as pd
 from . import patches
 from .agents import resolve, user_path_setup, world_class
 from .loglevel import apply as apply_level, level_of as log_level_of
+from .params import apply_world, official_name_types, split
 from .ufuns import load_ufuns, record_step, recorded, save_ufuns
 from .data import WorldData, _normalize_contracts, is_system_agent, level_of, short_type
 
@@ -41,11 +42,11 @@ class RunSpec:
 
     world: str = "oneshot"  # the track: oneshot | std
     agents: list[str] = field(default_factory=lambda: ["GreedyOneShotAgent", "RandDistOneShotAgent"])
-    n_steps: int = 50
-    n_processes: int = 2
+    n_steps: int | None = None  # None: the year's own (a random 50 to 200)
+    n_processes: int | None = None  # None: the year's own
     seed: int | None = None
     name: str | None = None
-    extra: dict[str, Any] = field(default_factory=dict)  # passed to World.generate
+    extra: dict[str, Any] = field(default_factory=dict)  # any other parameter of the world (see params.py)
     year: int | None = None  # the SCML year; None (older specs) means 2024
     log_level: str = "full"  # summary | negotiations | full (see loglevel.py)
 
@@ -66,13 +67,25 @@ def _seed(seed: int | None) -> None:
 def build_world(spec: RunSpec, config: dict[str, Any] | None = None):
     """A fresh world from a spec, or from an already generated config."""
     W = world_class(spec.world, spec.year)
+    gen, init = split(spec.world, spec.year, spec.extra)
     _seed(spec.seed)
     if config is None:
         types = [resolve(a, spec.world, spec.year) for a in spec.agents]
-        config = W.generate(agent_types=types, n_steps=spec.n_steps, n_processes=spec.n_processes, **spec.extra)
+        gen = {k: v for k, v in (("n_steps", spec.n_steps), ("n_processes", spec.n_processes)) if v is not None} | gen
+        params = gen.get("agent_params")
+        if isinstance(params, dict):  # one object for all agents
+            gen["agent_params"] = [dict(params) for _ in types]
+        elif params is not None and len(params) != len(types):
+            raise ValueError(f"agent_params needs one object per chosen agent: {len(types)} (got {len(params)})")
+        config = W.generate(agent_types=types, **gen)
     tag = spec.world if spec.year is None else f"{spec.world}{spec.year}"
     name = spec.name or f"{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
-    w = W(**config, name=name, no_logs=True)
+    # what the studio sets, unless you do: no scml log files, no limit on real time (a world you play by hand would
+    # stop after scml's 15 minutes, pauses included), and agent types hidden in names when the year hides them
+    own: dict[str, Any] = dict(name=name, no_logs=True, time_limit=None)
+    if spec.year is not None and official_name_types(spec.world, spec.year) is False:
+        own["agent_name_reveals_type"] = False
+    w = W(**(own | apply_world(config, init)))
     apply_level(w, spec.log_level)
     return w
 

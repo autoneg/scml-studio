@@ -22,8 +22,9 @@ import pandas as pd
 
 from .agents import child_env
 from .data import is_world_folder, read_table, short_type
+from .params import apply_world, split, split_tournament
 
-__all__ = ["find_stage", "is_tournament_folder", "tournament_summary", "TournamentRun", "world_folders"]
+__all__ = ["find_stage", "find_stages", "is_finished", "is_tournament_folder", "tournament_summary", "TournamentRun", "world_folders"]
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +49,33 @@ def find_stage(folder: Path) -> Path | None:
         if _is_stage(c):
             return c
     return None
+
+
+KNOCKOUT = "studio-knockout.json"  # what a knockout tournament has played so far (see _knockout)
+
+
+def _knockout_state(folder: Path) -> dict[str, Any] | None:
+    try:
+        with open(Path(folder) / KNOCKOUT) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def find_stages(folder: Path) -> list[Path]:
+    """All folders with configs and scores: one, or one for every match of a knockout tournament."""
+    folder = Path(folder)
+    if _knockout_state(folder) is not None:
+        return sorted((c for c in folder.iterdir() if c.is_dir() and _is_stage(c)), key=lambda c: c.name)
+    stage = find_stage(folder)
+    return [stage] if stage else []
+
+
+def is_finished(folder: Path) -> bool:
+    k = _knockout_state(folder)
+    if k is not None:
+        return k.get("winner") is not None
+    return any((s / "scores.csv").exists() for s in find_stages(folder))
 
 
 def is_tournament_folder(folder: Path) -> bool:
@@ -120,12 +148,20 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
     stage = find_stage(folder)
     if stage is None:
         raise FileNotFoundError(f"{folder} is not a tournament folder")
-    scores = read_table(stage, "scores")
-    complete = scores is not None and len(scores) > 0
-    if not complete:
-        scores = _scores_from_worlds(stage)
-    worlds = world_folders(stage)
-    expected = _expected_worlds(stage)
+    stages = find_stages(folder)
+    knockout = _knockout_state(folder)
+    parts, complete = [], bool(stages)
+    for x in stages:
+        part = read_table(x, "scores")
+        if part is None or not len(part):
+            part, complete = _scores_from_worlds(x), False
+        parts.append(part)
+    if knockout is not None:
+        complete = is_finished(folder)
+    scores = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
+    worlds = {k: v for x in stages for k, v in world_folders(x).items()}
+    counts = [_expected_worlds(x) for x in stages]
+    expected = None if None in counts else sum(c or 0 for c in counts)
     if scores is None or not len(scores) or "score" not in scores.columns:
         return dict(name=folder.name, path=str(folder), stage=str(stage), complete=False, n_done=len(worlds), n_expected=expected, leaderboard=[], points={}, by_level={}, by_config={}, configs=[], worlds=[])
     s = scores.copy()
@@ -152,6 +188,9 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
 
     g = s.groupby("type")["score"]
     board = pd.DataFrame(dict(mean=g.mean(), median=g.median(), std=g.std(), min=g.min(), max=g.max(), n=g.count())).sort_values("mean", ascending=False)
+    if knockout is not None:  # the order of a knockout is how far each agent got, then its mean score
+        rounds = {short_type(t): n for t, n in knockout.get("rounds", {}).items()}
+        board = board.loc[sorted(board.index, key=lambda t: (-rounds.get(t, 0), -board.loc[t, "mean"]))]
     leader = board.index[0]
     lead_pts = s.loc[s["type"] == leader, "score"].to_numpy()
     leaderboard = []
@@ -173,8 +212,9 @@ def tournament_summary(folder: Path | str) -> dict[str, Any]:
         world=kind,
         year=spec.get("year"),
         self_play=bool(spec.get("self_play")),
+        knockout=knockout,
         complete=complete,
-        n_done=len(list(stage.glob("*/results.json"))) or len(worlds),
+        n_done=sum(len(list(x.glob("*/results.json"))) for x in stages) or len(worlds),
         n_expected=expected,
         leaderboard=leaderboard,
         points={t: sorted(float(v) for v in vals) for t, vals in g},
@@ -219,6 +259,76 @@ def runner_args(spec: dict[str, Any]) -> dict[str, Any]:
         # negmas then runs two worlds per configuration (both orders of [A, A]), which it needs for fairness
         return dict(competitors=[comps[0], comps[0]], non_competitors=[comps[0]], n_competitors_per_world=2)
     return dict(competitors=comps)
+
+
+def tournament_args(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The checked arguments of a tournament: (runner arguments, generation and constructor parameters of its worlds)."""
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
+    gen, init = split(kind, year, spec.get("extra"), tournament=True)
+    if spec.get("n_steps") is not None:
+        gen.setdefault("n_steps", int(spec["n_steps"]))
+    given = split_tournament(kind, year, spec.get("tournament_params"))
+    args = dict(n_configs=int(spec.get("n_configs") or 2), n_runs_per_world=int(spec.get("n_runs_per_world") or 1), parallelism=spec.get("parallelism") or "parallel", compact=True)
+    args |= given
+    if spec.get("self_play"):
+        for k in ("non_competitors", "non_competitor_params", "n_competitors_per_world", "dynamic_non_competitors", "dynamic_non_competitor_params"):
+            if given.get(k) is not None:
+                raise ValueError(f"A self-play tournament decides {k} itself: every factory runs the same agent")
+            args.pop(k, None)
+    players = runner_args(spec)
+    n = len(players["competitors"])
+    params = args.get("competitor_params")
+    if params is not None:
+        own = 1 if spec.get("self_play") else n
+        each = [params] * own if isinstance(params, dict) else list(params)
+        if len(each) != own:
+            raise ValueError(f"competitor_params needs one object per competitor: {own} (got {len(each)})")
+        if spec.get("self_play"):
+            each = each * n
+            args["non_competitor_params"] = [dict(each[0])]
+        args["competitor_params"] = [dict(x) for x in each]
+    k = args.get("n_competitors_per_world")
+    if k is not None and not 1 <= k <= n:
+        raise ValueError(f"n_competitors_per_world must be between 1 and the number of competitors, {n} (got {k})")
+    return args | players, gen, init
+
+
+def _with_world_params(tournament, gen: dict[str, Any], init: dict[str, Any]):
+    """negmas' `tournament`, with world parameters given to each world as it is generated.
+
+    scml's runners take some world parameters as keywords, but set others themselves (the levels
+    of a OneShot world, what is published) and cannot pass on the ones `generate` makes. So the
+    parameters go in where scml generates a world's configuration. It is saved exactly as
+    generated (`__exact_params`), and worlds are built from that, also after a resume.
+    """
+    import inspect
+
+    import scml.utils as su
+
+    named = set(inspect.signature(su.anac_config_generator).parameters)
+
+    def run(**kwargs):
+        generate = kwargs["config_generator"]
+
+        def generate_with_params(**kw):
+            configs = generate(**(kw | gen))
+            for c in configs:
+                wp = c["world_params"]
+                # scml calls `generate` again for each world, only to place the agents: JSON would turn our
+                # ranges into lists there, so leave them to the exact configuration
+                for k in gen:
+                    if k not in named:
+                        wp.pop(k, None)
+                        c.pop(k, None)
+                if init:
+                    exact = apply_world(su.deserialize(wp["__exact_params"]), init)
+                    wp["__exact_params"] = su.serialize(exact, deep=True, ignore_lambda=True)
+                    wp.update({k: v for k, v in init.items() if k in wp})
+            return configs
+
+        return tournament(**(kwargs | dict(config_generator=generate_with_params)))
+
+    return run
 
 
 class TournamentRun:
@@ -266,10 +376,7 @@ class TournamentRun:
         skips it on resume. Remove such folders (only in tournaments we created) so they run again."""
         import shutil
 
-        stage = find_stage(self.folder)
-        if stage is None:
-            return
-        for c in stage.iterdir():
+        for c in [c for stage in find_stages(self.folder) for c in stage.iterdir()]:
             if c.is_dir() and c.name not in ("configs", "attempts") and not (c / "results.json").exists():
                 shutil.rmtree(c, ignore_errors=True)
 
@@ -286,11 +393,11 @@ class TournamentRun:
                 os.killpg(self.proc.pid, signal.SIGKILL)
 
     def state(self) -> dict[str, Any]:
-        stage = find_stage(self.folder)
-        done = len(list(stage.glob("*/results.json"))) if stage else 0
-        expected = _expected_worlds(stage) if stage else None
-        finished = bool(stage and (stage / "scores.csv").exists())
-        status = "running" if self.running else ("finished" if finished else ("stopped" if stage else "new"))
+        stages = find_stages(self.folder)
+        done = sum(len(list(x.glob("*/results.json"))) for x in stages)
+        counts = [_expected_worlds(x) for x in stages]
+        expected = sum(c or 0 for c in counts) if counts and None not in counts else None
+        status = "running" if self.running else ("finished" if is_finished(self.folder) else ("stopped" if stages else "new"))
         return dict(id=self.id, name=self.spec.get("name"), status=status, n_done=done, n_expected=expected, spec=self.spec, path=str(self.folder))
 
 
@@ -364,28 +471,85 @@ def _worker(folder: Path) -> None:
     from .agents import track_info
 
     info = track_info(spec.get("world", "oneshot"), spec.get("year"))
-    fn, gen, calc = info["runner"], info["generator"], info["calculator"]
-    stage = find_stage(folder)
-    if stage is None:
-        path = getattr(su, fn)(
-            **runner_args(spec),
-            n_configs=int(spec.get("n_configs", 2)),
-            n_runs_per_world=int(spec.get("n_runs_per_world", 1)),
-            n_steps=int(spec.get("n_steps", 20)),
-            tournament_path=str(folder),
-            name="t",
-            configs_only=True,
-            compact=True,
-        )
-        stage = Path(path)
-        if stage.name == "configs":  # configs_only returns the configs folder inside the stage
-            stage = stage.parent
-        print("created", stage, flush=True)
-    # studio_world_generator calls the year's generator (`gen`) and applies the log level
-    run_tournament(stage, world_generator=studio_world_generator, score_calculator=getattr(su, calc), parallelism=spec.get("parallelism", "parallel"), compact=True, print_exceptions=True)
-    print("ran", flush=True)
-    evaluate_tournament(stage, recursive=True, metric="mean")
-    print("evaluated", flush=True)
+    fn, calc = info["runner"], info["calculator"]
+    args, gen, init = tournament_args(spec)
+    su.tournament = _with_world_params(su.tournament, gen, init)  # this process runs nothing else
+    how = {k: args[k] for k in ("parallelism", "total_timeout", "scheduler_ip", "scheduler_port", "verbose", "compact") if k in args}
+
+    def play(args: dict[str, Any], name: str, stage: Path | None) -> Path:
+        """Create the worlds unless `stage` has them, run those without results, and evaluate."""
+        if stage is None:
+            stage = Path(getattr(su, fn)(**args, tournament_path=str(folder), name=name, configs_only=True))
+            if stage.name == "configs":  # configs_only returns the configs folder inside the stage
+                stage = stage.parent
+            print("created", stage, flush=True)
+        # studio_world_generator calls the year's generator and applies the log level
+        run_tournament(stage, world_generator=studio_world_generator, score_calculator=getattr(su, calc), print_exceptions=True, **how)
+        print("ran", flush=True)
+        evaluate_tournament(stage, recursive=True, metric="mean")
+        print("evaluated", flush=True)
+        return stage
+
+    if args.get("round_robin") is False and not spec.get("self_play"):
+        _knockout(folder, args, play)
+    else:
+        play(args, "t", find_stage(folder))
+
+
+def _knockout(folder: Path, args: dict[str, Any], play) -> None:
+    """A tournament with `round_robin=False`: matches of `n_competitors_per_world` agents, the best of each going on.
+
+    negmas does this in one go, without a way to continue after a stop (and fails when the
+    agents do not divide evenly into matches), so the matches are tournaments of their own here,
+    with what was played so far in `studio-knockout.json`. A left-over agent skips a round.
+    """
+    import random
+
+    from negmas.helpers import get_full_type_name
+
+    comps = list(args["competitors"])
+    names = [get_full_type_name(c) for c in comps]
+    if len(set(names)) != len(names):
+        raise ValueError("A knockout tournament (round_robin=False) needs different competitors")
+    params = args.get("competitor_params")
+    size = args.get("n_competitors_per_world") or len(comps)
+    if size < 2:
+        raise ValueError("A knockout tournament (round_robin=False) needs at least 2 competitors per world")
+    k = _knockout_state(folder) or dict(order=random.sample(range(len(comps)), len(comps)), matches={}, rounds={n: 0 for n in names}, winner=None)
+
+    def save() -> None:
+        tmp = folder / (KNOCKOUT + ".tmp")
+        tmp.write_text(json.dumps(k, indent=1))
+        tmp.replace(folder / KNOCKOUT)
+
+    save()
+    left, level = list(k["order"]), 1
+    while len(left) > 1:
+        ahead = []
+        for i in range(0, len(left), size):
+            group = left[i : i + size]
+            if len(group) == 1:
+                ahead += group
+                continue
+            name = f"match-{level:02}-{i // size + 1:02}"
+            if name not in k["matches"]:
+                mine = args | dict(competitors=[comps[j] for j in group], n_competitors_per_world=len(group), round_robin=True)
+                if params is not None:
+                    mine["competitor_params"] = [params[j] for j in group]
+                started = next((c for c in find_stages(folder) if c.name.startswith(name)), None)
+                stage = play(mine, name, started)
+                scores = read_table(stage, "scores")
+                if scores is None or not len(scores):
+                    raise RuntimeError(f"No world of {name} gave scores")
+                mean = scores.groupby(scores["agent_type"].map(lambda t: str(t).split(":")[-1]))["score"].mean()
+                best = max(group, key=lambda j: mean.get(names[j], float("-inf")))
+                k["matches"][name] = dict(agents=[names[j] for j in group], winner=names[best])
+                save()
+            ahead.append(names.index(k["matches"][name]["winner"]))
+        k["rounds"].update({names[j]: level for j in ahead})
+        left, level = ahead, level + 1
+    k["winner"] = names[left[0]]
+    save()
 
 
 if __name__ == "__main__":

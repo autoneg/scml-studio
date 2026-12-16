@@ -67,11 +67,16 @@ export function TournamentView({ path }) {
       <span class="mono muted" style="font-size:13px">${data.n_done} / ${data.n_expected ?? '?'} worlds</span>
       ${(data.year || data.run?.spec?.year) && html`<span class="chip idle">${data.world === 'std' ? 'Standard' : 'OneShot'} · SCML ${data.year || data.run.spec.year}</span>`}
       ${(data.self_play || data.run?.spec?.self_play) && html`<span class="chip run" title="Every factory runs the same agent">self-play</span>`}
+      ${data.knockout && html`<span class="chip run" title="round_robin=False: the best agent of each match goes on to the next round">knockout</span>`}
       <div style="flex:1"></div>
       ${data.run && status !== 'finished' && html`<button class=${'btn' + (running ? '' : ' primary')} onClick=${() => control(running ? 'stop' : 'start')} disabled=${busy}>${running ? 'Stop' : 'Resume'}</button>`}
     </section>
     <${ErrorBox} error=${err} />
     ${!data.leaderboard.length && html`<div class="card empty">${running ? 'The first worlds are running. Scores appear here as each world finishes.' : 'No scores yet.'}</div>`}
+    ${data.knockout && Object.keys(data.knockout.matches).length > 0 && html`<section class="card"><h2>Matches</h2>
+      <p class="sub">The best mean score in each match goes on to the next round. Agents below are ranked by how many rounds they survived, then by mean score.</p>
+      ${Object.entries(data.knockout.matches).map(([name, m]) => html`<div key=${name} style="font-size:13px;padding:4px 0"><span class="mono muted">Round ${+name.split('-')[1]}</span>${' '}
+        ${m.agents.map((a, i) => html`${i ? ' vs ' : ''}<span style=${a === m.winner ? 'font-weight:600' : ''}>${shortType(a.split('.').pop())}${a === m.winner ? ' ✓' : ''}</span>`)}</div>`)}</section>`}
     ${data.leaderboard.length > 0 && html`
     <div class="row">
       <section class="grow stack">

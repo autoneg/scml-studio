@@ -61,27 +61,61 @@ def open(
 @app.command()
 def run(
     world: str = typer.Option("oneshot", help="oneshot or std"),
-    agents: str = typer.Option("GreedyOneShotAgent,RandDistOneShotAgent", help="Comma-separated agent names or import paths"),
-    steps: int = typer.Option(50),
+    agents: str = typer.Option("", help="Comma-separated agent names or import paths (default: the year's background agents)"),
+    year: Optional[int] = typer.Option(None, help="SCML year (default: 2027)"),
+    steps: Optional[int] = typer.Option(None, help="Number of steps (default: the year's own, a random 50 to 200)"),
+    param: list[str] = typer.Option([], "--param", "-p", help="Any scml world parameter, as NAME=VALUE (repeatable): -p n_lines=5 -p shortfall_penalty=0.2..0.5 -p profit_means=0.1,0.3. See `scml-studio params`."),
     seed: Optional[int] = typer.Option(None),
     port: int = typer.Option(DEFAULT_PORT),
     no_browser: bool = typer.Option(False, "--no-browser"),
 ):
     """Create a world and open it, paused at step 0."""
+    from .agents import new_year, track_info
     from .library import home
     from .live import LiveWorld, RunSpec
     from .server import State, create_app
 
     import uvicorn
 
+    from .params import clean, world_params
+
     state = State()
-    lw = LiveWorld.create(RunSpec(world=world, agents=[a.strip() for a in agents.split(",") if a.strip()], n_steps=steps, seed=seed), home() / "runs")
+    try:
+        y = year or new_year(world)
+        names = [a.strip() for a in agents.split(",") if a.strip()] or track_info(world, y)["defaults"]
+        bad = next((p for p in param if "=" not in p), None)
+        if bad:
+            raise ValueError(f"--param takes NAME=VALUE (got {bad!r})")
+        extra = clean(world_params(world, y), {k.strip(): {"text": v} for k, v in (p.split("=", 1) for p in param)})
+        lw = LiveWorld.create(RunSpec(world=world, year=y, agents=names, n_steps=steps, seed=seed, extra=extra), home() / "runs")
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
     state.live[lw.id] = lw
     url = f"http://127.0.0.1:{port}/#/live?id={lw.id}"
     if not no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     typer.echo(f"scml-studio running at {url}  (Ctrl+C to stop)")
     uvicorn.run(create_app(state), host="127.0.0.1", port=port, log_level="warning")
+
+
+@app.command()
+def params(
+    world: str = typer.Option("oneshot", help="oneshot or std"),
+    year: Optional[int] = typer.Option(None, help="SCML year (default: 2027)"),
+    tournament: bool = typer.Option(False, "--tournament", help="The parameters of a tournament instead of a world"),
+):
+    """List every parameter scml accepts, with the year's defaults and the values to choose from."""
+    import json
+
+    from .agents import new_year
+    from .params import describe
+
+    for p in describe(world, year or new_year(world))["tournament" if tournament else "world"]:
+        d = p["default"]
+        text = "..".join(map(str, d["range"])) if isinstance(d, dict) and set(d) == {"range"} else json.dumps(d)
+        values = " [" + "|".join(json.dumps(c["value"]).strip('"') for c in p["choices"]) + "]" if p["kind"] == "choice" else ""
+        typer.echo(f"{p['name']} = {text}{values}" + ("  (fixed by this year's rules)" if p["fixed"] else "") + (f"\n    {p['help']}" if p["help"] else ""))
 
 
 _server_thread: threading.Thread | None = None

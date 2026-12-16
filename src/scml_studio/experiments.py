@@ -31,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from .agents import child_env
+from .params import apply_world, official_name_types
 
 __all__ = ["ExperimentRun", "experiment_summary", "make_jobs", "run_job", "CONTEXTS"]
 
@@ -92,14 +93,46 @@ def check_year(spec: dict[str, Any]) -> None:
         raise ValueError(f"{spec['context']} only builds SCML 2024 worlds; choose 2024 or another situation")
 
 
+# decided by where the agents are placed
+_PLACED = ("agent_params", "agent_processes", "random_agent_types", "n_agents_per_process", "n_processes", "name", "id")
+
+
+def _world_args(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """World parameters of one sweep value: (for `generate` or the scml context, for the constructor)."""
+    from .params import split, world_params
+
+    kind, year = spec.get("world", "oneshot"), spec.get("year")
+    extra = dict(spec.get("extra") or {})
+    var = (spec.get("sweep") or {}).get("var")
+    context_only = {}
+    if var and value is not None:
+        if spec.get("context") and var not in {p["name"] for p in world_params(kind, year)}:
+            context_only[var] = value  # a parameter of the context itself
+        else:
+            extra[var] = value
+    placed = [k for k in extra if k in _PLACED and not (spec.get("context") and k in ("n_processes", "n_agents_per_process"))]
+    if placed:
+        raise ValueError(f"{placed[0]} cannot be set here: an experiment decides it from the situation or the placement")
+    gen, init = split(kind, year, extra)
+    return gen | context_only, init
+
+
 def _context(spec: dict[str, Any], value: Any):
     kind = spec.get("world", "oneshot")
-    var = (spec.get("sweep") or {}).get("var")
-    overrides = {var: value} if var and value is not None else {}
+    overrides, _ = _world_args(spec, value)
     if spec.get("year") is not None and spec.get("year") != 2024:
         overrides["year"] = int(spec["year"])
     C = _context_class(kind, spec["context"])
-    return C(n_steps=int(spec.get("n_steps", 50)), **overrides)
+    try:
+        return C(**(dict(n_steps=int(spec.get("n_steps", 50))) | overrides))
+    except TypeError as e:
+        raise ValueError(f"The situation {spec['context']} does not accept these parameters: {e}") from e
+
+
+def check_params(spec: dict[str, Any]) -> None:
+    """Raise a ValueError if the world parameters, or a swept value, cannot be used."""
+    for v in (spec.get("sweep") or {}).get("values") or [None]:
+        _context(spec, v) if spec.get("context") else _world_args(spec, v)
 
 
 def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list[int]]:
@@ -107,8 +140,7 @@ def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list
     from .agents import resolve, world_class
 
     kind, year = spec.get("world", "oneshot"), spec.get("year")
-    var = (spec.get("sweep") or {}).get("var")
-    overrides = {var: value} if var and value is not None else {}
+    overrides, _ = _world_args(spec, value)
     n_steps = int(spec.get("n_steps", 50))
     if spec.get("context"):
         ctx = _context(spec, value)
@@ -121,7 +153,7 @@ def _base_config(spec: dict[str, Any], value: Any) -> tuple[dict[str, Any], list
     placement: dict[str, list[str]] = spec.get("placement") or {"0": ["test", "random", "random", "random"], "1": ["random", "random", "random", "random"]}
     levels = sorted(int(k) for k in placement)
     opponents = [resolve(a, kind, year) for a in (spec.get("opponents") or [])] or [resolve(spec["baseline"], kind, year)]
-    config = W.generate(agent_types=opponents, n_steps=n_steps, n_processes=len(levels), n_agents_per_process=[len(placement[str(l)]) for l in levels], random_agent_types=True, **overrides)
+    config = W.generate(agent_types=opponents, n_processes=len(levels), n_agents_per_process=[len(placement[str(l)]) for l in levels], random_agent_types=True, **(dict(n_steps=n_steps) | overrides))
     # factories in config order; profile.input_product is the level
     by_level: dict[int, list[int]] = {}
     for i, p in enumerate(config["profiles"]):
@@ -209,6 +241,10 @@ def run_job(spec: dict[str, Any], job: dict[str, Any], folder: str | None = None
     random.seed(job["seed"])
     np.random.seed(job["seed"] % (2**32))
     config, idx = _base_config(spec, job["value"])
+    _, init = _world_args(spec, job["value"])
+    config = apply_world(config, init)
+    if year is not None and official_name_types(kind, year) is False:
+        config.setdefault("agent_name_reveals_type", False)
     config = _adjust_profiles(config, idx, spec.get("profile") or {})
     out: dict[str, Any] = dict(job)
     for role in ("test", "baseline"):
@@ -220,9 +256,9 @@ def run_job(spec: dict[str, Any], job: dict[str, Any], folder: str | None = None
         if spec.get("context"):
             # exactly as BaseContext.make_world builds it
             ctx = _context(spec, job["value"])
-            w = ctx.world_type(**(ctx.world_params | cfg), one_offer_per_step=True, name=name, no_logs=True)
+            w = ctx.world_type(**(dict(no_logs=True) | ctx.world_params | cfg | dict(name=name)))
         else:
-            w = W(**cfg, name=name, no_logs=True)
+            w = W(**(dict(no_logs=True) | cfg | dict(name=name)))
         from .loglevel import apply as apply_level
 
         apply_level(w, spec.get("log_level"))
