@@ -148,8 +148,9 @@ def main(base: str, names: list[str]):
                 pass
             ctx.close()
             video = next(tmp.glob("*.webm"))
+            # keep each GIF well under 1 MB: GitHub shows nothing at all until a GIF has arrived completely
             # mpdecimate drops frames where nothing moves, so waits play three times faster; the end stays for 3 s
-            vf = "mpdecimate=max=2,setpts=N/(10*TB),fps=10,tpad=stop_mode=clone:stop_duration=3,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
+            vf = "mpdecimate=max=2,setpts=N/(10*TB),fps=4,tpad=stop_mode=clone:stop_duration=3,scale=760:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=32:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
             vf = "fps=10," + vf
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{skip:.2f}", "-i", str(video), "-filter_complex", vf, str(OUT / f"{name}.gif")], check=True)
             print(name, round((OUT / f"{name}.gif").stat().st_size / 1e6, 2), "MB")
