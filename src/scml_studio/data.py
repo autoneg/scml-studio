@@ -171,6 +171,9 @@ class WorldData:
         exo_in_value: dict[str, list[float]] = {aid: [0.0] * T for aid in ids}
         exo_out_value: dict[str, list[float]] = {aid: [0.0] * T for aid in ids}
         prices: dict[str, list[float | None]] = {}
+        # per seller|buyer and step: total value and number of contracts signed
+        edge_value: dict[str, list[float]] = {}
+        edge_count: dict[str, list[int]] = {}
         c = self.contracts
         if len(c) and T:
             for row in c.itertuples(index=False):
@@ -195,8 +198,11 @@ class WorldData:
                 elif not is_system_agent(s) and not is_system_agent(b):
                     k = f"{s}|{b}"
                     edges.setdefault(k, [0] * T)[t] += q
+                    edge_value.setdefault(k, [0.0] * T)[t] += v
+                    edge_count.setdefault(k, [0] * T)[t] += 1
                     if p is not None:
                         prices.setdefault(k, [None] * T)[t] = p
+        neg_edges, neg_failed = self._negotiation_edges(T)
         return dict(
             name=self.name,
             world_type=self.world_type,
@@ -208,6 +214,10 @@ class WorldData:
             glob=glob,
             edges=edges,
             prices=prices,
+            edge_value={k: [round(x, 2) for x in v] for k, v in edge_value.items()},
+            edge_count=edge_count,
+            neg_edges=neg_edges,
+            neg_failed=neg_failed,
             exo_in=exo_in,
             exo_out=exo_out,
             exo_in_value={k: [round(x, 2) for x in v] for k, v in exo_in_value.items()},
@@ -220,6 +230,27 @@ class WorldData:
             scores={k: _num(v) for k, v in self.scores.items()},
             info=_jsonable_info(self.info),
         )
+
+    def _negotiation_edges(self, T: int) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+        """Negotiations between two factories per seller|buyer and step: all of them, and the failed ones."""
+        n = self.negotiations
+        if not len(n) or not T or "seller" not in n.columns or "buyer" not in n.columns:
+            return {}, {}
+        col = "sim_step" if "sim_step" in n.columns else "requested_at"
+        if col not in n.columns:
+            return {}, {}
+        df = pd.DataFrame(dict(s=n["seller"].astype(str), b=n["buyer"].astype(str), t=pd.to_numeric(n[col], errors="coerce")))
+        df["f"] = n["failed"].fillna(False).astype(bool) if "failed" in n.columns else False
+        df = df[df.t.notna() & (df.t >= 0) & (df.t < T) & ~df.s.map(is_system_agent) & ~df.b.map(is_system_agent)]
+        allc: dict[str, list[int]] = {}
+        failed: dict[str, list[int]] = {}
+        for (s, b, t), g in df.groupby(["s", "b", "t"]):
+            k = f"{s}|{b}"
+            allc.setdefault(k, [0] * T)[int(t)] = int(len(g))
+            nf = int(g.f.sum())
+            if nf:
+                failed.setdefault(k, [0] * T)[int(t)] = nf
+        return allc, failed
 
     def negotiations_at(self, step: int | None = None, agent: str | None = None) -> list[dict[str, Any]]:
         """Negotiation outcomes, filtered by simulation step and/or agent (sent on demand)."""

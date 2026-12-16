@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, loglevel, myagents
+from . import __version__, loglevel, myagents, views
 from .agents import DEFAULT_YEAR, WORLDS, builtin_agents, track_info, tracks, user_path_setup
 from .catalog import AgentCatalog
 from .data import WorldData, load_world_folder
@@ -157,6 +157,22 @@ def create_app(state: State | None = None) -> FastAPI:
         return dict(track=track, year=t["year"], label=t["label"], style=t["style"], defaults=t["defaults"],
                     builtin=builtin_agents(track, t["year"]), scml_agents=st.catalog.for_track(track, t["style"]),
                     my_agents=myagents.agents_for(t["style"]))
+
+    # ---- named view presets of the World graph --------------------------------
+    @app.get("/api/view-presets")
+    def view_presets():
+        return dict(presets=views.load())
+
+    @app.put("/api/view-presets/{name}")
+    def view_preset_save(name: str, settings: dict[str, Any] = Body(...)):
+        try:
+            return dict(presets=views.save(name, settings))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/view-presets/{name}")
+    def view_preset_delete(name: str):
+        return dict(presets=views.remove(name))
 
     # ---- your own agents on disk -------------------------------------------
     @app.get("/api/my-agents")

@@ -476,6 +476,39 @@ class LiveWorld:
         )
 
 
+# The fields of a factory's profile (scml OneShotProfile, also used by the 2024+ std world) the studio shows.
+PROFILE_FIELDS = (
+    "cost",
+    "n_lines",
+    "input_product",
+    "shortfall_penalty_mean",
+    "shortfall_penalty_dev",
+    "disposal_cost_mean",
+    "disposal_cost_dev",
+    "storage_cost_mean",
+    "storage_cost_dev",
+    "idle_line_cost",
+)
+
+
+def agent_profile(agent) -> dict[str, float] | None:
+    """A factory's profile as plain numbers (None when the agent has none, e.g. SCML2020-style worlds)."""
+    try:
+        p = agent.awi.profile
+    except Exception:
+        return None
+    out: dict[str, float] = {}
+    for k in PROFILE_FIELDS:
+        v = getattr(p, k, None)
+        if v is None:
+            continue
+        try:
+            out[k] = int(v) if k in ("n_lines", "input_product") else float(v)
+        except (TypeError, ValueError):
+            continue
+    return out or None
+
+
 def world_agents(world) -> list[dict[str, Any]]:
     out = []
     for aid, a in world.agents.items():
@@ -486,7 +519,11 @@ def world_agents(world) -> list[dict[str, Any]]:
                 lvl = int(a.awi.level)
             except Exception:
                 lvl = None
-        out.append(dict(id=aid, type="System" if sysa else short_type(a.type_name), full_type=a.type_name, level=lvl, system=sysa))
+        d = dict(id=aid, type="System" if sysa else short_type(a.type_name), full_type=a.type_name, level=lvl, system=sysa)
+        prof = None if sysa else agent_profile(a)
+        if prof:
+            d["profile"] = prof
+        out.append(d)
     out.sort(key=lambda x: (x["system"], x["level"] if x["level"] is not None else 99, x["id"]))
     return out
 

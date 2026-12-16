@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-__all__ = ["AgentCatalog", "build", "compatible", "installed_version"]
+__all__ = ["KNOWN_WINNERS", "AgentCatalog", "build", "compatible", "installed_version", "with_known_winners"]
 
 CACHE_SCHEMA = 3  # bump when the fields of an entry change (or the notes below), so older caches are rebuilt
 
@@ -43,6 +43,33 @@ OBSERVED_FAILING: dict[str, str] = {
     "scml_agents.scml2021.standard.bossagent.CharliesAgent": "TypeError: 'float' object cannot be interpreted as an integer (2020 world)",
     "scml_agents.scml2022.standard.bossagent.CharliesAgent": "TypeError: 'float' object cannot be interpreted as an integer (2020 world)",
 }
+
+
+# Winners that the installed scml-agents does not flag (its `winners_only` list for the year is empty),
+# taken from the official results: https://anac.cs.brown.edu/scml2026 ("Final Standings").
+# Keyed by (year, track); value: {class path: place}. Used only when scml-agents names no winner.
+KNOWN_WINNERS: dict[tuple[int, str], dict[str, int]] = {
+    (2026, "oneshot"): {
+        "scml_agents.scml2026.oneshot.team_21484.latice_oneshot_agent.LatticeOneShotAgent": 1,
+        "scml_agents.scml2026.oneshot.team_21813.sbdoneshot_agent.SBDOneShot": 2,
+        "scml_agents.scml2026.oneshot.team_21155.time_weighted_agent2.TimeWeightedAgent": 2,
+    },
+    (2026, "std"): {
+        "scml_agents.scml2026.standard.team_21653.horizon_aware_agent.HorizonAwareAgent": 1,
+        "scml_agents.scml2026.standard.team_21650.sbd_agent.SBD": 2,
+        "scml_agents.scml2026.standard.team_21282.taka_link_agent.TakaLinkAgent": 3,
+    },
+}
+
+
+def with_known_winners(agents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mark the winners scml-agents misses (see KNOWN_WINNERS); years it already flags stay as they are."""
+    flagged = {(a["year"], a["track"]) for a in agents if a.get("winner")}
+    out = []
+    for a in agents:
+        place = KNOWN_WINNERS.get((a["year"], a["track"]), {}).get(a["path"]) if (a["year"], a["track"]) not in flagged else None
+        out.append(dict(a, winner=True, finalist=True, place=place) if place else a)
+    return out
 
 
 def installed_version() -> str | None:
@@ -197,7 +224,7 @@ class AgentCatalog:
             self._error = None
 
     def agents(self) -> list[dict[str, Any]]:
-        return list((self._data or {}).get("agents", []))
+        return with_known_winners(list((self._data or {}).get("agents", [])))
 
     def errors(self) -> list[dict[str, str]]:
         return list((self._data or {}).get("errors", []))

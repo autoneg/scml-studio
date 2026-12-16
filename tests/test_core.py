@@ -177,3 +177,35 @@ def test_summary_has_exogenous_values(runs: Path, world: str, agents: list[str],
         middle = [a["id"] for a in s["agents"] if a.get("level") == 1]
         assert middle
         assert all(not any(s["exo_in_value"][m]) and not any(s["exo_out_value"][m]) for m in middle)
+
+
+def test_factory_profiles_are_recorded_and_saved(runs: Path):
+    lw = LiveWorld.create(RunSpec(agents=AGENTS, n_steps=4, seed=3), runs)
+    lw.step(2)
+    factories = [a for a in lw.snapshot().summary()["agents"] if not a["system"]]
+    assert factories and all("shortfall_penalty_mean" in a["profile"] and a["profile"]["n_lines"] > 0 for a in factories)
+    s = lw.snapshot().summary()
+    assert set(s["edge_value"]) == set(s["edges"]) == set(s["edge_count"]), "every traded pair has a value and a count"
+    k = next(iter(s["edges"]))
+    assert sum(s["edge_count"][k]) >= 1 and sum(s["edge_value"][k]) > 0
+    assert s["neg_edges"] and all(sum(s["neg_edges"].get(k, [0])) >= sum(v) for k, v in s["neg_failed"].items())
+    lw.save()
+    saved = [a for a in load_world_folder(lw.folder).agents if not a["system"]]
+    assert [a["profile"] for a in saved] == [a["profile"] for a in factories]
+
+
+def test_known_winners_fill_only_years_scml_agents_leaves_empty():
+    from scml_studio.catalog import KNOWN_WINNERS, with_known_winners
+
+    path = next(iter(KNOWN_WINNERS[(2026, "std")]))
+    agents = [
+        dict(path=path, year=2026, track="std", winner=False, finalist=True),
+        dict(path="x.Other", year=2026, track="std", winner=False, finalist=False),
+        dict(path=path, year=2026, track="oneshot", winner=False, finalist=False),  # not a oneshot winner
+    ]
+    out = with_known_winners(agents)
+    assert out[0]["winner"] and out[0]["place"] == 1
+    assert not out[1]["winner"] and not out[2]["winner"]
+    # once scml-agents flags a winner for that year and track, the table is not used
+    flagged = with_known_winners([dict(agents[1], winner=True), agents[0]])
+    assert not flagged[1]["winner"]

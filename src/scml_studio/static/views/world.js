@@ -1,10 +1,25 @@
 // The World view: who trades with whom, what is going wrong, and run controls.
 import { useEffect, useMemo, useRef, useState } from '../vendor/preact-htm.js';
 import { html, api, go, fmt, shortType, typeColors, PALETTE, mean, sum, LineChart, Legend, StatusChip, Icon, ErrorBox, Modal } from '../lib.js';
+import { useView, ViewControls, describeView, nodeMetric, edgeMetric, edgeValues, ramp, RAMP_CSS, fmtMetric } from './graphview.js';
 
 const SPEEDS = [['Slow', 1.0], ['Normal', 0.3], ['Fast', 0.05], ['Max', 0]];
 const EXO_IN = '#1D4ED8', EXO_OUT = '#B45309';
 const money = (v) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Math.round(v).toLocaleString('en-US'));
+
+// colours of a measure's bar above / under the name (exogenous bars keep EXO_IN / EXO_OUT)
+const PROF_C = '#6D28D9', UNDER_C = '#0F766E';
+// The profile factors a factory carries (scml OneShotProfile). `unit` says what the number is measured in.
+const PROFILE = [
+  { k: 'shortfall_penalty_mean', name: 'Shortfall penalty', dev: 'shortfall_penalty_dev', unit: '× unit price, per unit not delivered', d: 2 },
+  { k: 'disposal_cost_mean', name: 'Disposal cost', dev: 'disposal_cost_dev', unit: '× unit price, per unit left over', d: 2 },
+  { k: 'storage_cost_mean', name: 'Storage cost', dev: 'storage_cost_dev', unit: '× unit price, per unit per step held', d: 2 },
+  { k: 'cost', name: 'Production cost', unit: 'per unit made', d: 1 },
+  { k: 'n_lines', name: 'Production lines', unit: 'units per step at most', d: 0 },
+  { k: 'idle_line_cost', name: 'Idle line cost', unit: 'per idle line per step', d: 2 },
+];
+const profOf = (a) => (a && a.profile) || null;
+const fmtProf = (f, v) => (v === null || v === undefined ? '–' : fmt(v, f.d));
 
 // exogenous quantity and value of one factory at a step: {inQ, inV, outQ, outV}
 function exoAt(data, id, step) {
@@ -151,19 +166,32 @@ function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg, switc
   const allTypes = [...factories.map((a) => a.type), ...(data.switches || []).flatMap((x) => [x.from, x.to])];
   const typeKey = allTypes.join('|');
   const colors = useMemo(() => typeColors(allTypes), [data.name, typeKey]);
+  const [view, setView, presets] = useView();
+  const [showView, setShowView] = useState(false);
+  const hasProfiles = factories.some((a) => profOf(a));
+  const hasNeg = Object.keys(data.neg_edges || {}).length > 0;
+  // measures that need data this world lacks fall back to the default
+  const usable = (k, dflt) => { const m = nodeMetric(k); return m && m.profile && !hasProfiles ? dflt : k; };
+  const v = { ...view, nodeColor: usable(view.nodeColor, 'type'), nodeSize: usable(view.nodeSize, 'score'), topBar: usable(view.topBar, 'none'), bars: usable(view.bars, 'none') };
+  const cm = nodeMetric(v.nodeColor);
   return html`<main class="page">
     <div class="row" style="align-items:flex-start">
       <section class="card grow" aria-label="Supply chain">
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:8px">
           <h1 style="font-size:18px">Who trades with whom at step ${step + 1}</h1>
-          <span class="muted" style="font-size:13px">Line width = quantity signed. Circle size = score so far. Orange ring = shortfall this step. Bars = exogenous contract value (<span style="color:${EXO_IN}">■</span> bought from SELLER, <span style="color:${EXO_OUT}">■</span> sold to BUYER; each colour on its own scale). Click a factory.</span>
-          <div style="margin-left:auto;display:flex;gap:6px" role="group" aria-label="Edges">
+          <span class="muted" style="font-size:13px">${describeView(v, hasNeg)}
+            <${BarCaption} k=${v.topBar} where="above" color=${PROF_C} /><${BarCaption} k=${v.bars} where="under" color=${UNDER_C} /> Click a factory to see its profile.</span>
+          <div style="margin-left:auto;display:flex;gap:6px;align-items:center" role="group" aria-label="Edges and view">
             <button class=${'btn small' + (mode === 'step' ? ' primary' : '')} onClick=${() => setMode('step')}>This step</button>
             <button class=${'btn small' + (mode === 'cumulative' ? ' primary' : '')} onClick=${() => setMode('cumulative')}>Up to this step</button>
+            <button class=${'btn small' + (showView ? ' primary' : '')} aria-expanded=${showView} onClick=${() => setShowView(!showView)} title="Choose what colours, sizes, labels and lines show; save it by name">View…</button>
           </div>
         </div>
-        <${Graph} data=${data} step=${step} selected=${selected} onSelect=${onSelect} colors=${colors} mode=${mode} />
-        <${Legend} items=${Object.entries(colors).map(([name, color]) => ({ name: shortType(name), color }))} />
+        ${showView && html`<${ViewControls} view=${view} setView=${setView} presets=${presets} hasProfiles=${hasProfiles} hasNeg=${hasNeg} />`}
+        <${Graph} data=${data} step=${step} selected=${selected} onSelect=${onSelect} colors=${colors} mode=${mode} view=${v} />
+        ${v.nodeColor === 'type' || v.edgeColor === 'seller' ? html`<${Legend} items=${Object.entries(colors).map(([name, color]) => ({ name: shortType(name), color }))} />` : null}
+        ${v.nodeColor === 'level' && html`<${Legend} items=${[...Array(Math.max(1, data.n_levels)).keys()].map((l) => ({ name: `level ${l}`, color: PALETTE[l % PALETTE.length] }))} />`}
+        ${cm && html`<${RampLegend} label=${cm.name} />`}
       </section>
       <aside class="side stack" aria-label="Insights">
         <${Insights} data=${data} step=${step} />
@@ -176,7 +204,25 @@ function WorldBody({ data, step, selected, onSelect, mode, setMode, onNeg, switc
   </main>`;
 }
 
-function Graph({ data, step, selected, onSelect, colors, mode }) {
+function BarCaption({ k, where, color }) {
+  if (k === 'exo') return html` Bars ${where} the name = exogenous quantity (<span style="color:${EXO_IN}">■</span> bought from SELLER, <span style="color:${EXO_OUT}">■</span> sold to BUYER).`;
+  const m = nodeMetric(k);
+  return m ? html` <span style="color:${color}">■</span> ${where[0].toUpperCase() + where.slice(1)} the name = ${m.name.toLowerCase()}${m.unit ? ` (${m.unit})` : ''}.` : null;
+}
+
+function RampLegend({ label }) {
+  return html`<div class="muted" style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px">
+    <span>${label}: low</span><span style=${`display:inline-block;width:120px;height:8px;border-radius:4px;background:${RAMP_CSS}`}></span><span>high (this world)</span></div>`;
+}
+
+// [lo, hi] of values, ignoring missing ones
+function span(values) {
+  const xs = values.filter((x) => x !== undefined && x !== null && Number.isFinite(x));
+  return xs.length ? [Math.min(...xs), Math.max(...xs)] : [0, 0];
+}
+const norm = ([lo, hi], v) => (hi > lo ? (v - lo) / (hi - lo) : 0.5);
+
+function Graph({ data, step, selected, onSelect, colors, mode, view }) {
   const factories = data.agents.filter((a) => !a.system);
   const L = Math.max(1, data.n_levels);
   const byLevel = [...Array(L).keys()].map((l) => factories.filter((a) => (a.level ?? 0) === l));
@@ -189,22 +235,54 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
     list.forEach((a, i) => { pos[a.id] = { x, y: list.length === 1 ? H / 2 : 50 + i * ((H - 80) / (list.length - 1)) }; });
   });
   const val = (arr) => (mode === 'step' ? arr[step] || 0 : sum(arr.slice(0, step + 1)));
-  const edges = Object.entries(data.edges).map(([k, v]) => [k.split('|'), val(v)]).filter(([[s, b], q]) => q > 0 && pos[s] && pos[b]);
-  const maxQ = Math.max(1, ...edges.map((e) => e[1]));
+  const em = edgeMetric(view.edgeMetric);
+  const edges = edgeValues(data, em, val).filter(([[s, b], q]) => q > 0 && pos[s] && pos[b]);
+  const eSpan = [0, Math.max(...edges.map((e) => e[1]), 0)];
   const exoIn = sum(Object.values(data.exo_in).map((a) => val(a)));
   const exoOut = sum(Object.values(data.exo_out).map((a) => val(a)));
   const exoInV = sum(Object.values(data.exo_in_value || {}).map((a) => val(a)));
   const exoOutV = sum(Object.values(data.exo_out_value || {}).map((a) => val(a)));
-  // per-factory exogenous value (step or cumulative), one shared scale for every bar
-  const exoV = {};
-  factories.forEach((a) => { exoV[a.id] = { in: val((data.exo_in_value || {})[a.id] || []), out: val((data.exo_out_value || {})[a.id] || []) }; });
-  // one scale per side: output prices are several times input prices, so a single scale would flatten the input bars
-  const maxV = { in: Math.max(1, ...Object.values(exoV).map((v) => v.in)), out: Math.max(1, ...Object.values(exoV).map((v) => v.out)) };
+  // per-factory exogenous quantity (step or cumulative), one shared scale for every bar
+  const exoQ = {};
+  factories.forEach((a) => { exoQ[a.id] = { in: val((data.exo_in || {})[a.id] || []), out: val((data.exo_out || {})[a.id] || []) }; });
+  const maxQx = Math.max(1, ...Object.values(exoQ).flatMap((v) => [v.in, v.out]));
   const BAR = 52;
-  const score = (id) => { const s = data.per[id]?.score; return s ? s[step] : null; };
+  // node measures: value per factory and the range over this world
+  const measure = (k) => {
+    const m = nodeMetric(k);
+    if (!m) return null;
+    const vals = Object.fromEntries(factories.map((a) => [a.id, m.get(data, a, step, val)]));
+    return { m, vals, span: span(Object.values(vals)) };
+  };
+  const sizeM = measure(view.nodeSize), colorM = measure(view.nodeColor), topM = measure(view.topBar), underM = measure(view.bars);
+  // the bars of one slot for a factory: [[value, width, colour, text]]
+  const barsOf = (k, M, color, a) => {
+    if (k === 'exo') {
+      const ev = exoQ[a.id];
+      return [[ev.in, EXO_IN], [ev.out, EXO_OUT]].filter(([q]) => q > 0).map(([q, c]) => [Math.max(2, BAR * q / maxQx), c, String(q)]);
+    }
+    const v = M ? M.vals[a.id] : undefined;
+    if (v === undefined || v === null) return [];
+    return [[Math.max(1, BAR * norm([Math.min(0, M.span[0]), M.span[1]], v)), color, fmtMetric(M.m, v)]];
+  };
+  const radius = (a) => {
+    if (!sizeM) return 12;
+    const v = sizeM.vals[a.id];
+    if (v === undefined || v === null) return 7;
+    if (sizeM.m.k === 'score') return 7 + Math.max(0, Math.min(1.6, v)) * 9; // scores are around 1: an absolute scale
+    return 7 + 14 * norm(sizeM.span, v);
+  };
+  const fill = (a) => {
+    if (colorM) return ramp(norm(colorM.span, colorM.vals[a.id]));
+    if (view.nodeColor === 'level') return PALETTE[(a.level ?? 0) % PALETTE.length];
+    return colors[typeAt(data, a, step)];
+  };
+  const typeOf = (id) => { const a = factories.find((x) => x.id === id); return a ? typeAt(data, a, step) : '?'; };
+  const edgeStroke = (s, q) => (view.edgeColor === 'metric' ? ramp(0.25 + 0.75 * norm(eSpan, q)) : view.edgeColor === 'seller' ? colors[typeOf(s)] : '#1D4ED8');
+  const label = (a) => ({ id: a.id, type: shortType(typeAt(data, a, step)), id_type: `${a.id} ${shortType(typeAt(data, a, step))}`, none: '' }[view.nodeLabel] ?? a.id);
   const midY = H / 2;
   const headers = byLevel.map((_, l) => ({ x: L === 1 ? W / 2 : left + (right - left) * l / (L - 1), text: `LEVEL ${l}` }));
-  return html`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" class="svg-text" role="img" aria-label="Production graph with the contracts signed between factories">
+  return html`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" class="svg-text" role="img" aria-label=${`Production graph: lines show ${em.name.toLowerCase()} between factories`}>
     <text x="60" y="18" text-anchor="middle" font-size="11" fill="#5A5E68" letter-spacing=".08em">SUPPLY</text>
     <text x=${W - 60} y="18" text-anchor="middle" font-size="11" fill="#5A5E68" letter-spacing=".08em">DEMAND</text>
     ${headers.map((h) => html`<text x=${h.x} y="18" text-anchor="middle" font-size="11" fill="#5A5E68" letter-spacing=".08em">${h.text}</text>`)}
@@ -212,44 +290,44 @@ function Graph({ data, step, selected, onSelect, colors, mode }) {
     ${byLevel[L - 1].map((a) => html`<line x1=${pos[a.id].x} y1=${pos[a.id].y} x2=${W - 100} y2=${midY} stroke="#B9BCC6" stroke-width="1.2" stroke-dasharray="3 4" />`)}
     ${edges.map(([[s, b], q]) => {
       const touch = s === selected || b === selected;
-      return html`<line x1=${pos[s].x} y1=${pos[s].y} x2=${pos[b].x} y2=${pos[b].y} stroke=${touch ? '#16181D' : '#1D4ED8'} stroke-opacity=${touch ? 0.85 : 0.25} stroke-width=${(1 + 7 * q / maxQ).toFixed(1)} stroke-linecap="round"><title>${s} → ${b}: ${q} units</title></line>`;
+      const width = view.edgeWidth === 'fixed' ? 2.5 : 1 + 7 * norm([0, eSpan[1]], q);
+      const colored = view.edgeColor !== 'fixed';
+      return html`<line x1=${pos[s].x} y1=${pos[s].y} x2=${pos[b].x} y2=${pos[b].y} stroke=${touch && !colored ? '#16181D' : edgeStroke(s, q)} stroke-opacity=${touch ? 0.9 : colored ? 0.6 : 0.25} stroke-width=${(touch && colored ? width + 1.5 : width).toFixed(1)} stroke-linecap="round"><title>${s} → ${b}: ${em.name.toLowerCase()} ${fmt(q, em.d)}</title></line>`;
     })}
     <g><rect x="20" y=${midY - 50} width="80" height="100" rx="10" fill="#EEF2FF" stroke="#7DA2FF" />
     <title>SELLER supplied ${exoIn} units worth ${money(exoInV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
     <text x="60" y=${midY - 22} text-anchor="middle" font-size="12" font-weight="600" fill="#16181D">SELLER</text>
     <text x="60" y=${midY - 2} text-anchor="middle" font-size="12" class="mono" fill="#16181D">${exoIn} u</text>
-    <text x="60" y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_IN}>${money(exoInV)}</text>
-    <text x="60" y=${midY + 33} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
+    <text x="60" y=${midY + 18} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
     <g><rect x=${W - 100} y=${midY - 50} width="80" height="100" rx="10" fill="#FFF4EC" stroke="#F59E5B" />
     <title>BUYER bought ${exoOut} units worth ${money(exoOutV)} ${mode === 'step' ? 'this step' : 'so far'}</title>
     <text x=${W - 60} y=${midY - 22} text-anchor="middle" font-size="12" font-weight="600" fill="#16181D">BUYER</text>
     <text x=${W - 60} y=${midY - 2} text-anchor="middle" font-size="12" class="mono" fill="#16181D">${exoOut} u</text>
-    <text x=${W - 60} y=${midY + 15} text-anchor="middle" font-size="11" class="mono" fill=${EXO_OUT}>${money(exoOutV)}</text>
-    <text x=${W - 60} y=${midY + 33} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
+    <text x=${W - 60} y=${midY + 18} text-anchor="middle" font-size="10" fill="#5A5E68">${mode === 'step' ? 'this step' : 'so far'}</text></g>
     ${factories.map((a) => {
       const p = pos[a.id]; if (!p) return null;
-      const sc = score(a.id) ?? 0, r = 7 + Math.max(0, Math.min(1.6, sc)) * 9;
+      const sc = (data.per[a.id]?.score || [])[step] ?? 0, r = radius(a);
       const sf = (data.per[a.id]?.shortfall_quantity || [])[step] || 0;
       const bankrupt = (data.per[a.id]?.bankrupt || [])[step];
       const isSel = a.id === selected;
       const leftSide = (a.level ?? 0) < (L - 1) / 2 || (L === 1);
-      // exogenous value bars sit under the label and grow outwards, away from the edges
-      const ev = exoV[a.id];
+      // bars sit around the label and grow outwards, away from the edges
+      const ev = exoQ[a.id];
       const bx = leftSide ? p.x - r - 9 : p.x + r + 9, dir = leftSide ? -1 : 1;
-      const bars = [['in', EXO_IN], ['out', EXO_OUT]].filter(([k]) => ev[k] > 0);
-      const exoTxt = hasExo(data, a.id) ? ` · exogenous ${mode === 'step' ? 'this step' : 'so far'}: in ${money(ev.in)}, out ${money(ev.out)}` : ' · no exogenous contracts';
+      const under = barsOf(view.bars, underM, UNDER_C, a), above = barsOf(view.topBar, topM, PROF_C, a);
+      const bar = ([w, c, txt], y) => html`<rect x=${dir < 0 ? bx - w : bx} y=${y} width=${w.toFixed(1)} height="4" rx="1" fill=${c} fill-opacity="0.85" />
+        <text x=${bx + dir * (w + 4)} y=${y + 4.5} text-anchor=${leftSide ? 'end' : 'start'} font-size="9" class="mono" fill=${c}>${txt}</text>`;
+      const exoTxt = hasExo(data, a.id) ? ` · exogenous ${mode === 'step' ? 'this step' : 'so far'}: in ${ev.in} u, out ${ev.out} u` : ' · no exogenous contracts';
+      const extra = [sizeM, colorM, topM, underM].filter((x) => x && x.m.k !== 'score' && x.vals[a.id] !== undefined).map((x) => ` · ${x.m.name.toLowerCase()} ${fmtMetric(x.m, x.vals[a.id])}`);
       return html`<g style="cursor:pointer" onClick=${() => onSelect(a.id)} role="button" tabindex="0" aria-label=${`Select ${a.id}`}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(a.id); } }}>
-        ${sf > 0 && html`<circle cx=${p.x} cy=${p.y} r=${r + 5} fill="none" stroke="#C2410C" stroke-width="3" />`}
-        <circle cx=${p.x} cy=${p.y} r=${r} fill=${bankrupt ? '#B9BCC6' : colors[typeAt(data, a, step)]} stroke=${isSel ? '#16181D' : '#fff'} stroke-width=${isSel ? 3 : 1.5} />
-        <text x=${bx} y=${p.y + (bars.length ? 1 : 4)} text-anchor=${leftSide ? 'end' : 'start'} font-size="11" class="mono" fill="#16181D">${a.id}</text>
-        ${bars.map(([k, c], i) => {
-          const w = Math.max(2, BAR * ev[k] / maxV[k]), y = p.y + 5 + i * 6;
-          return html`<rect x=${dir < 0 ? bx - w : bx} y=${y} width=${w.toFixed(1)} height="4" rx="1" fill=${c} fill-opacity="0.85" />
-            <text x=${bx + dir * (w + 4)} y=${y + 4.5} text-anchor=${leftSide ? 'end' : 'start'} font-size="9" class="mono" fill=${c}>${money(ev[k])}</text>`;
-        })}
+        ${view.ring === 'shortfall' && sf > 0 && html`<circle cx=${p.x} cy=${p.y} r=${r + 5} fill="none" stroke="#C2410C" stroke-width="3" />`}
+        <circle cx=${p.x} cy=${p.y} r=${r} fill=${bankrupt ? '#B9BCC6' : fill(a)} stroke=${isSel ? '#16181D' : '#fff'} stroke-width=${isSel ? 3 : 1.5} />
+        ${view.nodeLabel !== 'none' && html`<text x=${bx} y=${p.y + (under.length ? 1 : 4)} text-anchor=${leftSide ? 'end' : 'start'} font-size="11" class="mono" fill="#16181D">${label(a)}</text>`}
+        ${under.map((x, i) => bar(x, p.y + 5 + i * 6))}
+        ${above.map((x, i) => bar(x, p.y - 14 - i * 6))}
         ${switchesOf(data, a.id).length > 0 && html`<text x=${leftSide ? p.x + r + 3 : p.x - r - 3} y=${p.y - r + 3} text-anchor=${leftSide ? 'start' : 'end'} font-size="11" font-weight="700" fill="#C2410C" aria-hidden="true">⇄</text>`}
-        <title>${a.id} (${typeAt(data, a, step)}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}${switchesOf(data, a.id).map((x) => ` · ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}`).join('')}</title>
+        <title>${a.id} (${typeAt(data, a, step)}) · score ${fmt(sc)}${sf ? ` · short ${sf}` : ''}${exoTxt}${extra.join('')}${switchesOf(data, a.id).map((x) => ` · ${shortType(x.from)} → ${shortType(x.to)} from step ${x.step + 1}`).join('')}</title>
       </g>`;
     })}
   </svg>`;
@@ -402,6 +480,7 @@ function AgentPanel({ data, step, id, onNeg, switcher, colors }) {
       Strategy switched: ${mine.map((x, i) => html`${i ? '; ' : ''}${shortType(x.from)} → <b>${shortType(x.to)}</b> from step ${x.step + 1}${x.future_sales || x.future_supplies ? `, taking over ${x.future_sales} units to sell and ${x.future_supplies} to buy that the old strategy had agreed` : ''}`)}. This score mixes ${mine.length + 1} strategies (orange dashes).</div>`}
     <${LineChart} series=${[{ values: p.score || [], color: '#1D4ED8' }]} height=${60} cursor=${step} label=${`Score of ${id}`} marks=${marks} />
     ${p.balance && html`<div class="label" style="margin-top:8px">Balance</div><${LineChart} series=${[{ values: p.balance, color: '#0F766E' }]} height=${50} cursor=${step} label=${`Balance of ${id}`} marks=${marks} />`}
+    <${ProfileBox} a=${a} data=${data} />
     <div style="font-weight:600;margin:12px 0 4px">At step ${step + 1}</div>
     ${exoIn > 0 && html`<div class="deal" title="Exogenous supply bought from SELLER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_IN}"></span>exogenous supply</span><span>${exoIn} u${unit(exoIn, exo.inV)} = ${money(exo.inV)}</span></div>`}
     ${exoOut > 0 && html`<div class="deal" title="Exogenous sale to BUYER (value = quantity × unit price)"><span><span class="exo-dot" style="background:${EXO_OUT}"></span>exogenous sale</span><span>${exoOut} u${unit(exoOut, exo.outV)} = ${money(exo.outV)}</span></div>`}
@@ -460,6 +539,42 @@ function Charts({ data, step, colors }) {
   </section>`;
 }
 
+// A factory's profile, each factor shown against the range of the other factories in this world.
+// A factory's profile, each factor shown against the whole world and against its competitors (the other factories of its level).
+function ProfileBox({ a, data }) {
+  const pr = profOf(a);
+  if (!pr) return html`<div class="muted" style="font-size:12px;margin-top:10px">Profile not recorded for this world (runs started in the studio record it).</div>`;
+  const all = data.agents.filter((x) => !x.system && profOf(x));
+  const rivals = all.filter((x) => x.id !== a.id && (x.level ?? 0) === (a.level ?? 0));
+  const span = (list, k) => { const xs = list.map((x) => profOf(x)[k]).filter((x) => x !== undefined && x !== null); return xs.length ? [Math.min(...xs), Math.max(...xs)] : null; };
+  const rows = PROFILE.filter((f) => pr[f.k] !== undefined);
+  return html`<details open style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Profile</summary>
+    <div style="display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;font-size:12px;margin-top:6px">
+      ${rows.map((f) => {
+        const v = pr[f.k];
+        const dev = f.dev && pr[f.dev] ? ` ± ${fmt(pr[f.dev], f.d)}` : '';
+        // the track is the world's range (this factory included); light band = world, dark band = competitors
+        const [wlo, whi] = span(all, f.k) || [v, v];
+        const comp = span(rivals, f.k);
+        const x = (t) => 4 + 92 * (whi > wlo ? (t - wlo) / (whi - wlo) : 0.5);
+        const band = ([lo, hi], fill, h) => html`<rect x=${x(lo) - 1} y=${5 - h / 2} width=${Math.max(2, x(hi) - x(lo) + 2)} height=${h} rx=${h / 2} fill=${fill} />`;
+        const range = `world ${fmtProf(f, wlo)} – ${fmtProf(f, whi)}; ${comp ? `competitors ${fmtProf(f, comp[0])} – ${fmtProf(f, comp[1])}` : 'no competitors at this level'}`;
+        return html`<span title=${f.unit}>${f.name}</span>
+          <svg viewBox="0 0 100 10" preserveAspectRatio="none" style="width:100%;height:10px" role="img" aria-label=${`${f.name}: ${fmtProf(f, v)}; ${range}`}>
+            <title>${range}</title>
+            ${band([wlo, whi], '#E4E6EC', 4)}
+            ${comp && band(comp, '#8B909C', 4)}
+            <circle cx=${x(v).toFixed(1)} cy="5" r="4" fill=${PROF_C} />
+          </svg>
+          <span class="mono" title=${`${f.unit}; ${range}`} style="text-align:right">${fmtProf(f, v)}${dev}</span>`;
+      })}
+    </div>
+    <div class="muted" style="font-size:11px;margin-top:4px">${rivals.length
+      ? html`<span style="color:${PROF_C}">●</span> this factory · <span style="color:#8B909C">■</span> its ${rivals.length} competitor${rivals.length > 1 ? 's' : ''} (other factories at level ${a.level ?? 0}) · <span style="color:#C9CCD4">■</span> all factories of the world, lowest to highest.`
+      : html`<span style="color:${PROF_C}">●</span> this factory · <span style="color:#C9CCD4">■</span> all factories of the world (no other factory at level ${a.level ?? 0}).`} Penalties and costs marked × are multiples of the product's unit price.</div>
+  </details>`;
+}
+
 function WorldInfo({ data }) {
   const info = Object.entries(data.info || {});
   if (!info.length) return null;
@@ -476,12 +591,12 @@ function ExoSides({ data, n }) {
   const sides = [[n.seller, 'seller'], [n.buyer, 'buyer']].filter(([id]) => data.per[id] !== undefined || (data.exo_in || {})[id]);
   if (!sides.length) return null;
   const rows = sides.map(([id, role]) => ({ id, role, any: hasExo(data, id), ...exoAt(data, id, step) }));
-  const maxV = Math.max(1, ...rows.flatMap((r) => [r.inV, r.outV]));
+  const maxQ = Math.max(1, ...rows.flatMap((r) => [r.inQ, r.outQ]));
   const cell = (q, v, color, what) => html`<div class="exo-cell" title=${q ? `${what}: ${q} units × ${fmt(v / q, 1)} = ${money(v)}` : `no ${what} this step`}>
-    <div class="exo-track"><div class="exo-bar" style=${`width:${q ? Math.max(2, 100 * v / maxV) : 0}%;background:${color}`}></div></div>
-    <span class="mono">${q ? html`${money(v)} <span class="muted">(${q} u)</span>` : html`<span class="muted">–</span>`}</span></div>`;
+    <div class="exo-track"><div class="exo-bar" style=${`width:${q ? Math.max(2, 100 * q / maxQ) : 0}%;background:${color}`}></div></div>
+    <span class="mono">${q ? html`${q} u <span class="muted">@ ${fmt(v / q, 1)}</span>` : html`<span class="muted">–</span>`}</span></div>`;
   return html`<div class="exo-sides" aria-label="Exogenous contracts of each side">
-    <div class="label" style="margin-bottom:4px">Exogenous contracts at step ${step + 1} (value)</div>
+    <div class="label" style="margin-bottom:4px">Exogenous contracts at step ${step + 1} (quantity)</div>
     <div class="exo-grid">
       <span></span><span class="exo-h"><span class="exo-dot" style="background:${EXO_IN}"></span>in · from SELLER</span><span class="exo-h"><span class="exo-dot" style="background:${EXO_OUT}"></span>out · to BUYER</span>
       ${rows.map((r) => html`<span class="mono exo-who" title=${r.role}>${r.id} <span class="muted">${r.role}</span></span>
