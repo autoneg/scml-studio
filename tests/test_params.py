@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scml_studio.agents import track_info, world_class
-from scml_studio.live import LiveWorld, RunSpec, build_world
-from scml_studio.params import NOT_WORKING, describe, parse_text, split, tournament_params, world_params
+from scml_studio.live import RunSpec, build_world
+from scml_studio.params import NOT_WORKING, describe, parse_text, tournament_params, world_params
 from scml_studio.tournaments import TournamentRun, tournament_args, tournament_summary
 
 warnings.filterwarnings("ignore")
@@ -198,7 +198,7 @@ def _first_world(monkeypatch, folder: Path, spec: dict[str, Any]):
     from scml_studio import tournaments as T
 
     folder.mkdir()
-    (folder / "studio-tournament.json").write_text(json.dumps(spec))
+    (folder / "studio-tournament.json").write_text(json.dumps(spec), encoding="utf-8")
     args, gen, init = tournament_args(spec)
     with monkeypatch.context() as m:
         m.setattr(su, "tournament", T._with_world_params(su.tournament, gen, init))
@@ -277,7 +277,7 @@ def test_a_tournament_with_parameters_runs(tmp_path: Path):
     end = time.time() + 240
     while t.running and time.time() < end:
         time.sleep(1)
-    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text()[-2000:]
+    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     assert len(tournament_summary(t.folder)["leaderboard"]) == 2
 
 
@@ -294,7 +294,7 @@ def test_knockout_tournament_stops_and_continues(tmp_path: Path):
 
     def matches():
         f = t.folder / "studio-knockout.json"
-        return json.loads(f.read_text())["matches"] if f.exists() else {}
+        return json.loads(f.read_text(encoding="utf-8"))["matches"] if f.exists() else {}
 
     t.start()
     wait(lambda: len(matches()) >= 1)
@@ -303,7 +303,7 @@ def test_knockout_tournament_stops_and_continues(tmp_path: Path):
     assert before and t.state()["status"] == "stopped"
     t.start()
     wait(lambda: False)
-    log = (t.folder / "studio-run.log").read_text()[-2000:]
+    log = (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     assert t.state()["status"] == "finished", log
     d = tournament_summary(t.folder)
     k = d["knockout"]

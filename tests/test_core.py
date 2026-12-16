@@ -94,12 +94,12 @@ def test_experiment_pair_with_context_and_profile(tmp_path: Path):
     spec = dict(world="oneshot", test="EqualDistOneShotAgent", baseline="GreedyOneShotAgent", context="StrongSupplierContext", n_steps=8, seeds=1, profile=dict(shortfall_penalty=2.0, exo_quantity=0.5))
     folder = tmp_path / "x"
     folder.mkdir()
-    (folder / "studio-experiment.json").write_text(json.dumps(spec))
+    (folder / "studio-experiment.json").write_text(json.dumps(spec), encoding="utf-8")
     r = run_job(spec, make_jobs(spec)[0], str(folder))
     slot = lambda names: [(n[:2], n.split("@")[-1]) for n in names]  # "00Eq@0" -> ("00", "0")
     assert slot(r["test_agents"]) == slot(r["baseline_agents"]), "both runs use the same slot"
     assert r["diff"] == pytest.approx(r["test_score"] - r["baseline_score"])
-    (folder / "results.jsonl").write_text(json.dumps(r) + "\n")
+    (folder / "results.jsonl").write_text(json.dumps(r) + "\n", encoding="utf-8")
     s = experiment_summary(folder)
     assert s["n_done"] == 1 and s["cells"][0]["mean_diff"] == pytest.approx(r["diff"])
     assert load_world_folder(r["test_path"]).steps_done == 8
@@ -117,7 +117,7 @@ def test_tournament_runs_and_summarizes(tmp_path: Path):
     deadline = time.time() + 300
     while t.running and time.time() < deadline:
         time.sleep(1)
-    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text()[-2000:]
+    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     s = tournament_summary(t.folder)
     assert s["complete"] and len(s["leaderboard"]) == 2
     assert all(w["path"] for w in s["worlds"]), "every world links to its logs"

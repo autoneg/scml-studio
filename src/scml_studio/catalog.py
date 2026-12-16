@@ -191,7 +191,7 @@ class AgentCatalog:
                 return "ready"
             if self.path.exists():
                 try:
-                    with open(self.path) as f:
+                    with open(self.path, encoding="utf-8") as f:
                         self._data = json.load(f)
                     return "ready"
                 except Exception:
@@ -207,17 +207,16 @@ class AgentCatalog:
             self._proc = None
             if code != 0 or not self.path.exists():
                 log = self.cache_dir / "scml-agents-build.log"
-                tail = log.read_text()[-2000:] if log.exists() else ""
+                tail = log.read_text(encoding="utf-8", errors="replace")[-2000:] if log.exists() else ""
                 self._error = f"Building the scml-agents list failed (exit {code}). {tail}"
                 return "error"
         return self.status()
 
     def _start(self) -> None:
-        from .agents import child_env
+        from .process import start_module
 
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        log = open(self.cache_dir / "scml-agents-build.log", "w")
-        self._proc = subprocess.Popen([sys.executable, "-m", "scml_studio.catalog", str(self.path)], stdout=log, stderr=subprocess.STDOUT, env=child_env(), start_new_session=True)
+        self._proc = start_module("scml_studio.catalog", str(self.path), log=self.cache_dir / "scml-agents-build.log", append=False)
 
     def retry(self) -> None:
         with self._lock:
@@ -245,8 +244,7 @@ if __name__ == "__main__":
     patches.apply()
     out = Path(sys.argv[1])
     data = build()
-    tmp = out.with_suffix(".tmp")
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1)
-    tmp.replace(out)
+    from .process import write_json
+
+    write_json(out, data, indent=1)
     print(f"{len(data['agents'])} agents, {len(data['errors'])} failed", flush=True)

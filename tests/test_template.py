@@ -23,7 +23,7 @@ EMPTY = re.compile(r"    def first_proposals\(.*?return dict\(\)\n.*?    def cou
 @functools.lru_cache
 def _download(track: str) -> bytes:
     """The newest template among those the docs link to."""
-    urls = re.findall(rf"<(https://\S+/{track}\.zip)>", DOC.read_text())
+    urls = re.findall(rf"<(https://\S+/{track}\.zip)>", DOC.read_text(encoding="utf-8"))
     assert len(urls) == 2
     problem: Exception | None = None
     for url in urls:
@@ -45,11 +45,11 @@ def studio(request, tmp_path: Path, monkeypatch):
     folder = tmp_path / "template"
     zipfile.ZipFile(io.BytesIO(_download(request.param))).extractall(folder)
     f = folder / "myagent" / "myagent.py"
-    code = re.search(r"```python\n(.*?)```", DOC.read_text(), re.DOTALL)
+    code = re.search(r"```python\n(.*?)```", DOC.read_text(encoding="utf-8"), re.DOTALL)
     assert code
-    filled, n = EMPTY.subn(lambda _: code.group(1), f.read_text())
+    filled, n = EMPTY.subn(lambda _: code.group(1), f.read_text(encoding="utf-8"))
     assert n == 1, "the template changed: update docs/custom-agents.md"
-    f.write_text(filled)
+    f.write_text(filled, encoding="utf-8")
     from scml_studio.server import State, create_app
 
     with TestClient(create_app(State())) as c:
@@ -103,5 +103,5 @@ def test_tournament(studio):
         if d["run"]["status"] != "running":
             break
         time.sleep(2)
-    assert d["run"]["status"] == "finished", (Path(path) / "studio-run.log").read_text()[-2000:]
+    assert d["run"]["status"] == "finished", (Path(path) / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     assert {x["type"] for x in d["leaderboard"]} == {"MyAgent", other} and d["year"] == 2027

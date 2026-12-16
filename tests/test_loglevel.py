@@ -70,7 +70,7 @@ def test_tournament_at_full_level_records_ufuns_in_every_world(tmp_path: Path, m
     deadline = time.time() + 300
     while t.running and time.time() < deadline:
         time.sleep(1)
-    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text()[-2000:]
+    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     worlds = world_folders(find_stage(t.folder) or t.folder)
     assert worlds
     from scml_studio.server import State, create_app

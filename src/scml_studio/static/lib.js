@@ -52,7 +52,7 @@ export function go(path, params) { location.hash = href(path, params); }
 // ---- formatting ----------------------------------------------------------
 export const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(d));
 export const shortType = (t) => (t || '?').replace(/(OneShotAgent|StdAgent|Agent)$/, '') || t;
-export const baseName = (p) => (p || '').split('/').filter(Boolean).pop() || p;
+export const baseName = (p) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p;
 export const sum = (a) => a.reduce((s, x) => s + (x || 0), 0);
 export const mean = (a) => (a.length ? sum(a) / a.length : null);
 

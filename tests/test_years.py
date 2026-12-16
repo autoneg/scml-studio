@@ -91,7 +91,7 @@ def test_self_play_tournament_of_another_year(tmp_path: Path):
     deadline = time.time() + 300
     while t.running and time.time() < deadline:
         time.sleep(1)
-    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text()[-2000:]
+    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     s = tournament_summary(t.folder)
     assert s["year"] == year and s["self_play"] and s["world"] == "oneshot"
     assert len(s["leaderboard"]) == 1 and "Greedy" in s["leaderboard"][0]["type"]
@@ -131,7 +131,7 @@ def client(tmp_path: Path, monkeypatch):
 
     st.catalog.version = "test"
     st.catalog.cache_dir.mkdir(parents=True, exist_ok=True)
-    with open(st.catalog.path, "w") as f:
+    with open(st.catalog.path, "w", encoding="utf-8") as f:
         json.dump(dict(version="test", errors=[], agents=[
             dict(path="scml.oneshot.agents.GreedySyncAgent", name="GreedySyncAgent", year=2023, track="oneshot", team="t1", family="oneshot", std_agent=False, winner=True, finalist=True),
             dict(path="x.y.OldAgent", name="OldAgent", year=2021, track="std", family="scml2020", team="t2", std_agent=False, winner=False, finalist=False),

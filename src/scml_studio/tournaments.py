@@ -9,8 +9,6 @@ Stopping kills the process; starting again continues where it stopped.
 from __future__ import annotations
 
 import json
-import os
-import signal
 import subprocess
 import sys
 import time
@@ -20,9 +18,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .agents import child_env
 from .data import is_world_folder, read_table, short_type
 from .params import apply_world, split, split_tournament
+from .process import start_module, stop_tree, write_json
 
 __all__ = ["find_stage", "find_stages", "is_finished", "is_tournament_folder", "tournament_summary", "TournamentRun", "world_folders"]
 
@@ -56,7 +54,7 @@ KNOCKOUT = "studio-knockout.json"  # what a knockout tournament has played so fa
 
 def _knockout_state(folder: Path) -> dict[str, Any] | None:
     try:
-        with open(Path(folder) / KNOCKOUT) as f:
+        with open(Path(folder) / KNOCKOUT, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
@@ -105,7 +103,7 @@ def _expected_worlds(stage: Path) -> int | None:
     if not p.exists():
         return None
     try:
-        with open(p) as f:
+        with open(p, encoding="utf-8") as f:
             d = json.load(f)
         return len(d)
     except Exception:
@@ -117,7 +115,7 @@ def _scores_from_worlds(stage: Path) -> pd.DataFrame:
     rows = []
     for res in stage.glob("*/results.json"):
         try:
-            with open(res) as f:
+            with open(res, encoding="utf-8") as f:
                 r = json.load(f)
         except Exception:
             continue
@@ -235,7 +233,7 @@ def _studio_spec(folder: Path, stage: Path) -> dict[str, Any]:
         p = d / "studio-tournament.json"
         if p.exists():
             try:
-                with open(p) as f:
+                with open(p, encoding="utf-8") as f:
                     return json.load(f)
             except Exception:
                 return {}
@@ -351,13 +349,13 @@ class TournamentRun:
         folder = tournaments_dir / name
         folder.mkdir(parents=True, exist_ok=False)
         spec = dict(spec, name=name)
-        with open(folder / "studio-tournament.json", "w") as f:
+        with open(folder / "studio-tournament.json", "w", encoding="utf-8") as f:
             json.dump(spec, f, indent=1)
         return cls(folder, spec)
 
     @classmethod
     def load(cls, folder: Path) -> "TournamentRun":
-        with open(folder / "studio-tournament.json") as f:
+        with open(folder / "studio-tournament.json", encoding="utf-8") as f:
             return cls(folder, json.load(f))
 
     @property
@@ -368,8 +366,7 @@ class TournamentRun:
         if self.running:
             return
         self._drop_unfinished_worlds()
-        log = open(self.folder / "studio-run.log", "a")
-        self.proc = subprocess.Popen([sys.executable, "-m", "scml_studio.tournaments", str(self.folder)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=child_env())
+        self.proc = start_module("scml_studio.tournaments", str(self.folder), log=self.folder / "studio-run.log")
 
     def _drop_unfinished_worlds(self) -> None:
         """A world killed mid-run leaves a folder without results.json, and negmas then
@@ -381,16 +378,8 @@ class TournamentRun:
                 shutil.rmtree(c, ignore_errors=True)
 
     def stop(self) -> None:
-        if self.running:
-            assert self.proc is not None
-            try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.proc.pid, signal.SIGKILL)
+        if self.proc is not None:
+            stop_tree(self.proc)
 
     def state(self) -> dict[str, Any]:
         stages = find_stages(self.folder)
@@ -406,7 +395,7 @@ def _find_spec(start: Path) -> tuple[dict[str, Any], Path] | None:
     for d in [start, *start.parents]:
         p = d / "studio-tournament.json"
         if p.exists():
-            with open(p) as f:
+            with open(p, encoding="utf-8") as f:
                 return json.load(f), d
     return None
 
@@ -466,7 +455,7 @@ def _worker(folder: Path) -> None:
     from negmas.tournaments import evaluate_tournament, run_tournament
     import scml.utils as su
 
-    with open(folder / "studio-tournament.json") as f:
+    with open(folder / "studio-tournament.json", encoding="utf-8") as f:
         spec = json.load(f)
     from .agents import track_info
 
@@ -518,9 +507,7 @@ def _knockout(folder: Path, args: dict[str, Any], play) -> None:
     k = _knockout_state(folder) or dict(order=random.sample(range(len(comps)), len(comps)), matches={}, rounds={n: 0 for n in names}, winner=None)
 
     def save() -> None:
-        tmp = folder / (KNOCKOUT + ".tmp")
-        tmp.write_text(json.dumps(k, indent=1))
-        tmp.replace(folder / KNOCKOUT)
+        write_json(folder / KNOCKOUT, k, indent=1)
 
     save()
     left, level = list(k["order"]), 1

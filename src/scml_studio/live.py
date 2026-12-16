@@ -447,7 +447,7 @@ class LiveWorld:
             switches=self.switches,
             updated=time.time(),
         )
-        with open(self.folder / "studio.json", "w") as f:
+        with open(self.folder / "studio.json", "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=1, default=str)
 
     def save(self) -> None:
@@ -578,13 +578,13 @@ def save_world(world, folder: Path, snapshot: WorldData | None = None, extra_met
     _flat(d.contracts).to_parquet(folder / "contracts.parquet")
     _flat(d.negotiations).to_parquet(folder / "negotiations.parquet")
     save_ufuns(world, folder)
-    with open(folder / "info.json", "w") as f:
+    with open(folder / "info.json", "w", encoding="utf-8") as f:
         json.dump({k: _jsonable(v) for k, v in (world.info or {}).items()}, f, default=str)
     meta_path = folder / "studio.json"
     if extra_meta is not None or not meta_path.exists():
         meta = dict(kind="world", log_level=log_level_of(world), name=world.name, world_type=type(world).__name__, n_steps=int(world.n_steps), current_step=int(world.current_step), status="finished" if world.current_step >= world.n_steps else "paused", agents=d.agents, switches=switches_of(world), updated=time.time())
         meta.update(extra_meta or {})
-        with open(meta_path, "w") as f:
+        with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=1, default=str)
 
 

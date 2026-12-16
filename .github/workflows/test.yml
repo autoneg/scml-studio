@@ -19,6 +19,10 @@ jobs:
         include:
           - os: macos-latest
             python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.11"
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -27,9 +31,9 @@ jobs:
       - name: Install (scml from GitHub, at the commit in uv.lock)
         run: uv sync --locked
       - name: Show versions
-        run: uv pip list | grep -iE "^(scml|negmas)"
+        run: uv pip list
       - name: Run the tests
-        run: uv run --no-sync pytest -q
+        run: uv run --no-sync pytest -q --durations=15
 
   package:
     name: Build and verify the package

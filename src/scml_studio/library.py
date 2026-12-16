@@ -44,7 +44,7 @@ def classify(p: Path) -> str | None:
 
 def _read(p: Path) -> dict[str, Any]:
     try:
-        with open(p) as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -71,7 +71,7 @@ def describe(p: Path, kind: str) -> dict[str, Any]:
     elif kind == "experiment":
         spec = _read(p / "studio-experiment.json")
         try:
-            n = sum(1 for _ in open(p / "results.jsonl"))
+            n = sum(1 for _ in open(p / "results.jsonl", encoding="utf-8"))
         except OSError:
             n = 0
         from .experiments import make_jobs
@@ -104,7 +104,7 @@ class Library:
         if str(path) not in roots:
             roots.append(str(path))
         cfg["roots"] = roots
-        with open(self.config_path, "w") as f:
+        with open(self.config_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)
         if path not in self.roots:
             self.roots.insert(3, path)

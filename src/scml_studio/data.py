@@ -101,7 +101,7 @@ def read_table(folder: Path, stem: str) -> pd.DataFrame | None:
                 return pd.read_parquet(p)
             if ext.startswith("csv"):
                 return pd.read_csv(p, index_col=None)
-            with open(p) as f:
+            with open(p, encoding="utf-8") as f:
                 d = json.load(f)
             return pd.DataFrame(d)
         except Exception:
@@ -111,7 +111,7 @@ def read_table(folder: Path, stem: str) -> pd.DataFrame | None:
 
 def _read_json(p: Path) -> Any:
     try:
-        with open(p) as f:
+        with open(p, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return None

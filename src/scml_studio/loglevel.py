@@ -47,13 +47,13 @@ def level_of(world) -> str:
 def write_level(folder: Path, level: str) -> None:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / LEVEL_FILE, "w") as f:
+    with open(folder / LEVEL_FILE, "w", encoding="utf-8") as f:
         json.dump(dict(log_level=level), f)
 
 
 def read_level(folder: Path) -> str | None:
     try:
-        with open(Path(folder) / LEVEL_FILE) as f:
+        with open(Path(folder) / LEVEL_FILE, encoding="utf-8") as f:
             return json.load(f).get("log_level")
     except Exception:
         return None

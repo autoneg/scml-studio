@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .process import write_json
+
 from .library import home
 
 __all__ = ["load", "save", "remove", "path"]
@@ -20,7 +22,7 @@ def path() -> Path:
 
 def load() -> dict[str, dict[str, Any]]:
     try:
-        with open(path()) as f:
+        with open(path(), encoding="utf-8") as f:
             data = json.load(f)
         return {str(k): v for k, v in (data.get("presets") or {}).items() if isinstance(v, dict)}
     except Exception:
@@ -30,10 +32,7 @@ def load() -> dict[str, dict[str, Any]]:
 def _write(presets: dict[str, dict[str, Any]]) -> None:
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w") as f:
-        json.dump(dict(presets=presets), f, indent=1)
-    tmp.replace(p)
+    write_json(p, dict(presets=presets), indent=1)
 
 
 def save(name: str, settings: dict[str, Any]) -> dict[str, dict[str, Any]]:

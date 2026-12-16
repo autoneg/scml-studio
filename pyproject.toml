@@ -14,6 +14,7 @@ keywords = ["scml", "negmas", "supply chain", "negotiation", "visualization"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Framework :: FastAPI",
+    "Operating System :: OS Independent",
     "Intended Audience :: Science/Research",
 ]
 dependencies = [

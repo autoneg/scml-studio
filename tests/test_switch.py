@@ -55,7 +55,7 @@ def test_switch_one_factory(runs: Path, world: str, agents: list[str], new: str)
     s = lw.snapshot().summary()
     assert s["switches"][0]["agent"] == target["id"] and s["switches"][0]["to"] == new
     assert lw.state()["switches"][0]["to"] == new
-    meta = json.loads((lw.folder / "studio.json").read_text())
+    meta = json.loads((lw.folder / "studio.json").read_text(encoding="utf-8"))
     assert meta["switches"][0]["to"] == new, "studio.json records the switch"
     lw.step(100)
     assert lw.status == "finished", lw.error

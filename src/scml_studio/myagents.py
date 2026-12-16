@@ -42,7 +42,7 @@ def registry_path() -> Path:
 
 def load() -> list[dict[str, Any]]:
     try:
-        with open(registry_path()) as f:
+        with open(registry_path(), encoding="utf-8") as f:
             return list(json.load(f).get("agents", []))
     except Exception:
         return []
@@ -51,10 +51,9 @@ def load() -> list[dict[str, Any]]:
 def _save(entries: list[dict[str, Any]]) -> None:
     p = registry_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w") as f:
-        json.dump(dict(agents=entries), f, indent=1)
-    tmp.replace(p)
+    from .process import write_json
+
+    write_json(p, dict(agents=entries), indent=1)
 
 
 def roots() -> list[str]:
@@ -159,7 +158,7 @@ def scan(path: str, timeout: float = 120) -> dict[str, Any]:
     try:
         # -I: neither the working folder nor PYTHONPATH on sys.path, so name clashes are judged
         # against installed packages only (registered folders are checked separately)
-        r = subprocess.run([sys.executable, "-I", "-m", "scml_studio.myagents", "scan", str(p.resolve())], capture_output=True, text=True, timeout=timeout, env=env)
+        r = subprocess.run([sys.executable, "-I", "-X", "utf8", "-m", "scml_studio.myagents", "scan", str(p.resolve())], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired as e:
         raise ValueError(f"Importing {p} took more than {timeout:.0f}s") from e
     lines = [x for x in r.stdout.splitlines() if x.startswith("SCAN ")]

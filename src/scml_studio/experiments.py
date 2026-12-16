@@ -19,7 +19,6 @@ import json
 import math
 import os
 import random
-import signal
 import subprocess
 import sys
 import time
@@ -30,8 +29,8 @@ from typing import Any
 
 import numpy as np
 
-from .agents import child_env
 from .params import apply_world, official_name_types
+from .process import start_module, stop_tree
 
 __all__ = ["ExperimentRun", "experiment_summary", "make_jobs", "run_job", "CONTEXTS"]
 
@@ -291,7 +290,7 @@ def _done(folder: Path) -> list[dict[str, Any]]:
     if not p.exists():
         return []
     rows = []
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         try:
             rows.append(json.loads(line))
         except json.JSONDecodeError:
@@ -309,7 +308,7 @@ def _t95(n: int) -> float:
 
 def experiment_summary(folder: Path | str) -> dict[str, Any]:
     folder = Path(folder)
-    with open(folder / "studio-experiment.json") as f:
+    with open(folder / "studio-experiment.json", encoding="utf-8") as f:
         spec = json.load(f)
     rows = _done(folder)
     jobs = make_jobs(spec)
@@ -350,13 +349,13 @@ class ExperimentRun:
         folder = experiments_dir / name
         folder.mkdir(parents=True, exist_ok=False)
         spec = dict(spec, name=name)
-        with open(folder / "studio-experiment.json", "w") as f:
+        with open(folder / "studio-experiment.json", "w", encoding="utf-8") as f:
             json.dump(spec, f, indent=1)
         return cls(folder, spec)
 
     @classmethod
     def load(cls, folder: Path) -> "ExperimentRun":
-        with open(folder / "studio-experiment.json") as f:
+        with open(folder / "studio-experiment.json", encoding="utf-8") as f:
             return cls(folder, json.load(f))
 
     @property
@@ -366,33 +365,24 @@ class ExperimentRun:
     def start(self) -> None:
         if self.running:
             return
-        log = open(self.folder / "studio-run.log", "a")
-        self.proc = subprocess.Popen([sys.executable, "-m", "scml_studio.experiments", str(self.folder)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=child_env())
+        self.proc = start_module("scml_studio.experiments", str(self.folder), log=self.folder / "studio-run.log")
 
     def stop(self) -> None:
-        if self.running:
-            assert self.proc is not None
-            try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.proc.pid, signal.SIGKILL)
+        if self.proc is not None:
+            stop_tree(self.proc)
 
     def state(self) -> dict[str, Any]:
         n_done, n_jobs = len(_done(self.folder)), len(make_jobs(self.spec))
         status = "running" if self.running else ("finished" if n_done >= n_jobs else ("stopped" if n_done else "new"))
         err = None
         log = self.folder / "studio-run.log"
-        if not self.running and log.exists() and "Traceback" in log.read_text()[-4000:]:
-            err = log.read_text()[-2000:]
+        if not self.running and log.exists() and "Traceback" in log.read_text(encoding="utf-8", errors="replace")[-4000:]:
+            err = log.read_text(encoding="utf-8", errors="replace")[-2000:]
         return dict(id=self.id, name=self.spec.get("name"), status=status, n_done=n_done, n_jobs=n_jobs, error=err, path=str(self.folder))
 
 
 def _worker(folder: Path) -> None:
-    with open(folder / "studio-experiment.json") as f:
+    with open(folder / "studio-experiment.json", encoding="utf-8") as f:
         spec = json.load(f)
     done = {(r["cell"], r["seed"]) for r in _done(folder)}
     todo = [j for j in make_jobs(spec) if (j["cell"], j["seed"]) not in done]
@@ -402,14 +392,14 @@ def _worker(folder: Path) -> None:
     if n_jobs == 1:
         for j in todo:
             r = run_job(spec, j, str(folder))
-            with open(out, "a") as f:
+            with open(out, "a", encoding="utf-8") as f:
                 f.write(json.dumps(r) + "\n")
         return
     with ProcessPoolExecutor(max_workers=n_jobs) as ex:
         futs = [ex.submit(run_job, spec, j, str(folder)) for j in todo]
         for fu in as_completed(futs):
             r = fu.result()
-            with open(out, "a") as f:
+            with open(out, "a", encoding="utf-8") as f:
                 f.write(json.dumps(r) + "\n")
             print("done", r["cell"], r["seed"], round(r["diff"], 4), flush=True)
 

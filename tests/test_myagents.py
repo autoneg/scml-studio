@@ -37,7 +37,7 @@ def env(tmp_path: Path, monkeypatch):
     work.mkdir()
     mod = f"mine_{uuid.uuid4().hex[:8]}"  # a unique module name per test: sys.modules is shared
     f = work / f"{mod}.py"
-    f.write_text(AGENT.format(cls="MyAgent", version=1))
+    f.write_text(AGENT.format(cls="MyAgent", version=1), encoding="utf-8")
     from scml_studio.server import State, create_app
 
     with TestClient(create_app(State())) as c:
@@ -62,7 +62,7 @@ def test_scan_finds_only_agent_classes_defined_there(env):
 def test_registered_agent_is_offered_where_it_fits(env):
     c, f, mod, home = env
     e = _register(c, f)
-    assert json.loads((home / "my_agents.json").read_text())["agents"][0]["id"] == e["id"]
+    assert json.loads((home / "my_agents.json").read_text(encoding="utf-8"))["agents"][0]["id"] == e["id"]
     one = c.get("/api/agents", params=dict(track="oneshot", year=2025)).json()["my_agents"]
     assert [a["path"] for a in one] == [f"{mod}.MyAgent"]
     assert c.get("/api/agents", params=dict(track="std", year=2025)).json()["my_agents"], "a OneShotAgent plays in 2024+ std worlds"
@@ -75,7 +75,7 @@ def test_edits_reach_new_worlds_and_old_worlds_keep_running(env):
     c, f, mod, home = env
     _register(c, f)
     a = c.post("/api/live", json=dict(world="oneshot", agents=[f"{mod}.MyAgent"], n_steps=8, seed=1)).json()
-    f.write_text(AGENT.format(cls="MyAgent", version=2))
+    f.write_text(AGENT.format(cls="MyAgent", version=2), encoding="utf-8")
     b = c.post("/api/live", json=dict(world="oneshot", agents=[f"{mod}.MyAgent"], n_steps=8, seed=1)).json()
     st = c.app.state.studio
 
@@ -107,17 +107,17 @@ def test_registered_agent_plays_in_a_tournament(env, tmp_path):
     deadline = time.time() + 300
     while t.running and time.time() < deadline:
         time.sleep(1)
-    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text()[-2000:]
+    assert t.state()["status"] == "finished", (t.folder / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
 
 
 def test_name_clash_and_broken_file_are_explained(env):
     c, f, mod, _ = env
     clash = f.parent / "enum.py"
-    clash.write_text(AGENT.format(cls="X", version=1))
+    clash.write_text(AGENT.format(cls="X", version=1), encoding="utf-8")
     r = c.post("/api/my-agents", json=dict(path=str(clash)))
     assert r.status_code == 400 and "already importable" in r.json()["detail"]
     broken = f.parent / f"{mod}_broken.py"
-    broken.write_text("def oops(:\n")
+    broken.write_text("def oops(:\n", encoding="utf-8")
     r = c.post("/api/my-agents", json=dict(path=str(broken)))
     assert r.status_code == 400 and "SyntaxError" in r.json()["detail"]
     assert c.get("/api/agents", params=dict(track="oneshot")).status_code == 200
@@ -127,9 +127,9 @@ def test_package_and_snapshot(env):
     c, f, mod, home = env
     pkg = f.parent / f"{mod}_pkg"
     (pkg / "sub").mkdir(parents=True)
-    (pkg / "__init__.py").write_text("")
-    (pkg / "sub" / "__init__.py").write_text("")
-    (pkg / "sub" / "agent.py").write_text(AGENT.format(cls="Deep", version=1))
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "sub" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "sub" / "agent.py").write_text(AGENT.format(cls="Deep", version=1), encoding="utf-8")
     e = _register(c, pkg)
     assert [x["path"] for x in e["classes"]] == [f"{mod}_pkg.sub.agent.Deep"]
     s = c.post(f"/api/my-agents/{e['id']}/snapshot").json()
@@ -144,7 +144,7 @@ def test_a_class_added_to_the_file_is_accepted_without_restarting(env):
     c, f, mod, _ = env
     e = _register(c, f)
     assert c.post("/api/live", json=dict(world="oneshot", agents=[f"{mod}.MyAgent"], n_steps=3)).status_code == 200  # imports the module
-    f.write_text(AGENT.format(cls="MyAgent", version=2) + AGENT.format(cls="Newer", version=3).split("\n\n\nclass NotAnAgent")[0].replace("from scml.oneshot.agents import GreedyOneShotAgent\n", ""))
+    f.write_text(AGENT.format(cls="MyAgent", version=2) + AGENT.format(cls="Newer", version=3).split("\n\n\nclass NotAnAgent")[0].replace("from scml.oneshot.agents import GreedyOneShotAgent\n", ""), encoding="utf-8")
     r = c.post(f"/api/my-agents/{e['id']}/rescan").json()
     assert r["new"] == [f"{mod}.Newer"]
     _register(c, f)  # keep both
@@ -163,7 +163,7 @@ def test_registered_agent_in_an_experiment(env, tmp_path):
     while x.running and time.time() < deadline:
         time.sleep(1)
     s = c.get("/api/experiment", params=dict(path=r.json()["path"])).json()
-    assert s["run"]["status"] == "finished", (Path(r.json()["path"]) / "studio-run.log").read_text()[-2000:]
+    assert s["run"]["status"] == "finished", (Path(r.json()["path"]) / "studio-run.log").read_text(encoding="utf-8", errors="replace")[-2000:]
     assert s["cells"] and s["cells"][0]["n"] == 1
 
 
@@ -171,11 +171,11 @@ def test_folder_of_modules(env):
     c, f, mod, _ = env
     d = f.parent / f"{mod}_dir"
     d.mkdir()
-    (d / f"{mod}_a.py").write_text(AGENT.format(cls="A", version=1))
-    (d / f"{mod}_b.py").write_text(AGENT.format(cls="B", version=1))
-    (d / f"{mod}_tool.py").write_text("print('a helper script')\nVALUE = 1\n")
-    (d / "json.py").write_text("raise SystemExit('never imported')\n")  # name taken by the standard library
-    (d / "setup.py").write_text("raise SystemExit('never imported')\n")
+    (d / f"{mod}_a.py").write_text(AGENT.format(cls="A", version=1), encoding="utf-8")
+    (d / f"{mod}_b.py").write_text(AGENT.format(cls="B", version=1), encoding="utf-8")
+    (d / f"{mod}_tool.py").write_text("print('a helper script')\nVALUE = 1\n", encoding="utf-8")
+    (d / "json.py").write_text("raise SystemExit('never imported')\n", encoding="utf-8")  # name taken by the standard library
+    (d / "setup.py").write_text("raise SystemExit('never imported')\n", encoding="utf-8")
     e = _register(c, d)
     assert sorted(x["path"] for x in e["classes"]) == [f"{mod}_a.A", f"{mod}_b.B"]
     assert "json" not in e["modules"] and "setup" not in e["modules"] and not e["errors"]
