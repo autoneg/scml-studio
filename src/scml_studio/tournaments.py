@@ -266,7 +266,7 @@ def tournament_args(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any
     if spec.get("n_steps") is not None:
         gen.setdefault("n_steps", int(spec["n_steps"]))
     given = split_tournament(kind, year, spec.get("tournament_params"))
-    args = dict(n_configs=int(spec.get("n_configs") or 2), n_runs_per_world=int(spec.get("n_runs_per_world") or 1), parallelism=spec.get("parallelism") or "parallel", compact=True)
+    args = dict(n_configs=int(spec.get("n_configs") or 3), n_runs_per_world=int(spec.get("n_runs_per_world") or 1), parallelism=spec.get("parallelism") or "parallel", compact=True)
     args |= given
     if spec.get("self_play"):
         for k in ("non_competitors", "non_competitor_params", "n_competitors_per_world", "dynamic_non_competitors", "dynamic_non_competitor_params"):

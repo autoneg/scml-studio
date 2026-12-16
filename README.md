@@ -7,6 +7,12 @@ pip install scml-studio
 scml-studio
 ```
 
+If pip cannot find scml 0.10.0 (it may not be on PyPI yet), install scml from GitHub too:
+
+```bash
+pip install "scml @ git+https://github.com/yasserfarouk/scml.git" scml-studio
+```
+
 **[Read the docs](https://autoneg.github.io/scml-studio/)** · [Use your own agent](https://autoneg.github.io/scml-studio/custom-agents/) · [All parameters](https://autoneg.github.io/scml-studio/parameters/)
 
 ## Run a world
@@ -40,7 +46,5 @@ scml-studio run --agents mypkg.MyAgent,GreedyOneShotAgent
 scml-studio run --world std -p n_lines=5
 scml-studio params --world std
 ```
-
-scml-studio needs scml 0.10.0 or later. While that is not on PyPI, see [Install](https://autoneg.github.io/scml-studio/install/).
 
 License: GPL-2.0-or-later
