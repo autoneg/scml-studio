@@ -1,0 +1,54 @@
+name: CI
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: "Python ${{ matrix.python-version }} on ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.12", "3.11"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install (scml from GitHub, at the commit in uv.lock)
+        run: uv sync --locked
+      - name: Show versions
+        run: uv pip list | grep -iE "^(scml|negmas)"
+      - name: Run the tests
+        run: uv run --no-sync pytest -q
+
+  package:
+    name: Build and verify the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build
+        run: uv build
+      - name: Check the description
+        run: uvx twine check --strict dist/*
+      - name: Install the wheel in a clean environment and start it
+        run: |
+          uv venv /tmp/clean --python 3.12
+          uv pip install --python /tmp/clean/bin/python "scml @ git+https://github.com/yasserfarouk/scml.git" dist/*.whl
+          cd /tmp
+          clean/bin/scml-studio params --world std > /dev/null
+          clean/bin/scml-studio run --steps 5 --no-browser --port 8765 &
+          curl --retry 60 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8765/api/meta | grep -q '"new_year"'
+          curl -fsS http://127.0.0.1:8765/ | grep -q scml-studio
+          curl -fsS http://127.0.0.1:8765/static/views/params.js > /dev/null
