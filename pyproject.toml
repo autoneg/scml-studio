@@ -32,7 +32,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/autoneg/scml-studio"
-Documentation = "https://github.com/autoneg/scml-studio/blob/main/docs/custom-agents.md"
+Documentation = "https://autoneg.github.io/scml-studio/"
 Issues = "https://github.com/autoneg/scml-studio/issues"
 
 [project.scripts]
@@ -50,7 +50,7 @@ scml = { git = "https://github.com/yasserfarouk/scml.git", branch = "master" }
 packages = ["src/scml_studio"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/docs", "/README.md"]
+include = ["/src", "/tests", "/docs/*.md", "/README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

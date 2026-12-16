@@ -23,7 +23,7 @@ EMPTY = re.compile(r"    def first_proposals\(.*?return dict\(\)\n.*?    def cou
 @functools.lru_cache
 def _download(track: str) -> bytes:
     """The newest template among those the docs link to."""
-    urls = re.findall(rf"<(https://\S+/{track}\.zip)>", DOC.read_text(encoding="utf-8"))
+    urls = re.findall(rf"\((https://\S+/{track}\.zip)\)", DOC.read_text(encoding="utf-8"))
     assert len(urls) == 2
     problem: Exception | None = None
     for url in urls:

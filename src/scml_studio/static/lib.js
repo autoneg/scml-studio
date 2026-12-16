@@ -51,7 +51,12 @@ export function go(path, params) { location.hash = href(path, params); }
 
 // ---- formatting ----------------------------------------------------------
 export const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(d));
-export const shortType = (t) => (t || '?').replace(/(OneShotAgent|StdAgent|Agent)$/, '') || t;
+// `pkg.module.GreedyOneShotAgent` -> `Greedy`, but a name that would become too short stays whole (`MyAgent`)
+export const shortType = (t) => {
+  const name = (t || '?').split('.').pop();
+  const short = name.replace(/(OneShotAgent|StdAgent|Agent)$/, '');
+  return short.length > 2 ? short : name;
+};
 export const baseName = (p) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p;
 export const sum = (a) => a.reduce((s, x) => s + (x || 0), 0);
 export const mean = (a) => (a.length ? sum(a) / a.length : null);

@@ -1,4 +1,4 @@
-# Use your own agent: the SCML template, step by step
+# Use your own agent
 
 This takes the official SCML template, fills in the two methods that matter, and runs the
 agent in three ways: alone in every factory, in a normal world with other agents, and as a
@@ -11,8 +11,8 @@ Download and unzip the template of your track:
 
 | Track | SCML 2027 | If that is not published yet |
 |---|---|---|
-| OneShot | <https://anac.cs.brown.edu/files/scml/y2027/oneshot.zip> | <https://anac.cs.brown.edu/files/scml/y2026/oneshot.zip> |
-| Standard | <https://anac.cs.brown.edu/files/scml/y2027/std.zip> | <https://anac.cs.brown.edu/files/scml/y2026/std.zip> |
+| OneShot | [oneshot.zip (2027)](https://anac.cs.brown.edu/files/scml/y2027/oneshot.zip) | [oneshot.zip (2026)](https://anac.cs.brown.edu/files/scml/y2026/oneshot.zip) |
+| Standard | [std.zip (2027)](https://anac.cs.brown.edu/files/scml/y2027/std.zip) | [std.zip (2026)](https://anac.cs.brown.edu/files/scml/y2026/std.zip) |
 
 The 2026 templates work unchanged in SCML 2027 worlds. You get a folder like this:
 
