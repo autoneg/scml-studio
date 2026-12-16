@@ -32,6 +32,18 @@ jobs:
         run: uv sync --locked
       - name: Show versions
         run: uv pip list
+      - name: Run the commands
+        shell: bash
+        env:
+          SCML_STUDIO_HOME: ${{ runner.temp }}/studio
+        run: |
+          uv run --no-sync scml-studio --help > help.txt
+          uv run --no-sync scml-studio params --world std > params.txt
+          uv run --no-sync scml-studio params --tournament >> params.txt
+          uv run --no-sync scml-studio run --steps 5 --no-browser --port 8765 &
+          curl --retry 90 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8765/api/meta | grep -q '"new_year"'
+          curl -fsS http://127.0.0.1:8765/static/views/params.js > /dev/null
+          kill %1 || true
       - name: Run the tests
         run: uv run --no-sync pytest -q --durations=15
 

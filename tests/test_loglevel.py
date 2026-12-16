@@ -34,7 +34,7 @@ def test_world_at_summary_level_opens_without_negotiations(client):
     assert s["log_level"] == "summary" and s["n_negotiations"] == 0 and not s["has_ufuns"]
     assert s["edges"] or s["glob"], "the production graph and stats are still there"
     client.post(f"/api/live/{wid}/pause")
-    folder = client.get(f"/api/live/{wid}").json()["checkpoints"][0]["path"].rsplit("/checkpoints/", 1)[0]
+    folder = str(Path(client.get(f"/api/live/{wid}").json()["checkpoints"][0]["path"]).parent.parent)
     on_disk = client.get("/api/world", params=dict(path=folder)).json()
     assert on_disk["log_level"] == "summary" and on_disk["n_negotiations"] == 0
 

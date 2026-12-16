@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import webbrowser
@@ -11,6 +12,10 @@ from typing import Optional
 import typer
 
 app = typer.Typer(add_completion=False, no_args_is_help=False, help="Watch, run and experiment with SCML worlds and tournaments.")
+
+for _out in (sys.stdout, sys.stderr):  # Windows consoles and pipes may lack some characters: print "?" instead of failing
+    if hasattr(_out, "reconfigure"):
+        _out.reconfigure(errors="replace")  # type: ignore[union-attr]
 
 DEFAULT_PORT = 8742
 
